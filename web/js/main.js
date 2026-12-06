@@ -559,6 +559,15 @@ function frame(now) {
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }
   }
   if (ready && cam.placed) updateProps(now);
+  // the level of the villager being followed, over their head
+  const lv = $('lvl');
+  const fp = follow !== null && lastFrame && lastFrame.people.find((q) => q.id === follow);
+  if (fp) {
+    const v = new THREE.Vector3(fp.x, fp.y + 1.25 * peopleScale, fp.z).project(camera);
+    lv.hidden = v.z > 1;
+    lv.style.transform = `translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px) translate(-50%, -100%)`;
+    lv.textContent = `Lv ${fp.level}${fp.legend !== undefined ? ' ★' : ''}`;
+  } else lv.hidden = true;
   if (lastFrame && crowd.enabled) {
     try { crowd.update(people, lastFrame.people, cam, now / 1000, dt); }
     catch (e) { if (!window.__crowdError) { window.__crowdError = e; console.error('anime 3D people:', e); } }
