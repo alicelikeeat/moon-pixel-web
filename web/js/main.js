@@ -226,10 +226,14 @@ worker.onmessage = (e) => {
     ready = true;
   } else if (m.t === 'frame') {
     lastFrame = m;
-    if (!cam.placed && m.people.length) {     // start over the villagers
-      let x = 0, z = 0;
-      for (const p of m.people) { x += p.x; z += p.z; }
-      cam.x = x / m.people.length; cam.z = z / m.people.length; cam.placed = true;
+    if (!cam.placed && m.people.length) {     // start where most villagers are together
+      let best = m.people[0], most = -1;
+      for (const p of m.people) {
+        let n = 0;
+        for (const q of m.people) if (Math.abs(q.x - p.x) < 12 && Math.abs(q.z - p.z) < 12) n++;
+        if (n > most) { most = n; best = p; }
+      }
+      cam.x = best.x; cam.z = best.z; cam.dist = 26; cam.placed = true;
       worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 });
     }
     if (m.simMs !== undefined) perf.simMs = m.simMs;
