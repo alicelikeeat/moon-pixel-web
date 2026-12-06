@@ -220,7 +220,8 @@ func rigOf(_ r: MPPerson, lite: Bool) -> (rig: Rig, colors: [UInt8])? {
     let key = "\(l.skin)\(l.hair)\(l.shirt)\(l.pants)\(l.shoes)\(l.style)\(l.model ?? "")\(held)\(child)\(female)\(lite)"
     if let c = rigCache[key] { return c }
     if CharacterModels.of(l.model) != nil { l.model = nil }        // not rigged yet: the everyday figure
-    guard let rig = Figure3D.animeRig(l, held: held, child: child, female: female, kind: .moe, lite: lite) else { return nil }
+    // no ink shells: the page draws one clean outline round the whole figure instead (web/js/main.js)
+    guard let rig = Figure3D.animeRig(l, held: held, child: child, female: female, kind: .moe, lite: lite, ink: nil) else { return nil }
     if rigCache.count > 4000 { rigCache = [:] }
     let entry = (rig, MeshHandle.colors(rig.mesh, picture: palette))
     rigCache[key] = entry

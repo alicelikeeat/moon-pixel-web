@@ -58,6 +58,25 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   await page.evaluate(() => window.__moonpixelStyle('anime'));
   await page.waitForTimeout(5000);
   await page.screenshot({ path: `${out}/${name}-5-anime.png` });
+  // summon ten legends and photograph the show and the result
+  if (name !== 'desktop' || true) {
+    await page.evaluate(() => window.__moonpixelStyle('block'));
+    await page.click('#summon').catch((e) => logs.push('[summon] ' + e.message));
+    await page.waitForTimeout(2500);
+    await page.screenshot({ path: `${out}/${name}-6-summon-panel.png` });
+    await page.click('#g10').catch((e) => logs.push('[g10] ' + e.message));
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: `${out}/${name}-7-falling-star.png` });
+    await page.waitForTimeout(2500);
+    for (let i = 0; i < 10; i++) { await page.mouse.click(viewport.width / 2, 20); await page.waitForTimeout(250); }
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `${out}/${name}-8-cards.png` });
+    await page.mouse.click(viewport.width / 2, 20);
+    await page.waitForTimeout(1500);
+    await page.click('[data-tab="album"]').catch(() => {});
+    await page.waitForTimeout(2500);
+    await page.screenshot({ path: `${out}/${name}-9-album.png` });
+  }
   const perf = await page.evaluate(() => window.__moonpixelPerf);
   report.push({ name, readyS, error: err ?? null, perf, logs: logs.slice(0, 40) });
   if (err) failed = true;

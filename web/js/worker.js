@@ -129,6 +129,61 @@ async function fetchRetry(url, as) {
   throw new Error(`下载失败：${url.split('/').pop().split('?')[0]}（${last && last.message || last}）`);
 }
 
+// Normals averaged over every vertex at the same place: smooth shading, and an outline that grows evenly
+// round the figure instead of splitting at every edge. The grouping is worked out once per model shape.
+function groupsOf(pos) {
+  const map = new Map(), g = new Int32Array(pos.length / 3);
+  for (let i = 0; i < g.length; i++) {
+    const k = Math.round(pos[i * 3] * 2000) + ',' + Math.round(pos[i * 3 + 1] * 2000) + ',' + Math.round(pos[i * 3 + 2] * 2000);
+    let id = map.get(k);
+    if (id === undefined) { id = map.size; map.set(k, id); }
+    g[i] = id;
+  }
+  return { g, n: map.size };
+}
+function smooth(mesh, groups) {
+  const { g, n } = groups, acc = new Float32Array(n * 3), nor = mesh.nor;
+  for (let i = 0; i < g.length; i++) { const j = g[i] * 3; acc[j] += nor[i * 3]; acc[j + 1] += nor[i * 3 + 1]; acc[j + 2] += nor[i * 3 + 2]; }
+  for (let j = 0; j < n; j++) { const l = Math.hypot(acc[j * 3], acc[j * 3 + 1], acc[j * 3 + 2]) || 1; acc[j * 3] /= l; acc[j * 3 + 1] /= l; acc[j * 3 + 2] /= l; }
+  for (let i = 0; i < g.length; i++) { const j = g[i] * 3; nor[i * 3] = acc[j]; nor[i * 3 + 1] = acc[j + 1]; nor[i * 3 + 2] = acc[j + 2]; }
+}
+const groupsById = new Map();
+
+// ---- legends and summons ----------------------------------------------------------------------------------
+const gachaTransfer = [];
+const parse = (p) => JSON.parse(readCstr(p));
+function gacha(m) {
+  if (!world) return null;
+  if (m.op === 'legends') return parse(X.mp_legends());
+  if (m.op === 'state') return parse(X.mp_gacha_state(world));
+  if (m.op === 'summon') return parse(X.mp_gacha_summon(world, m.n, focus.x, focus.z));
+  if (m.op === 'trade') { const o = cstr(m.ore); const got = X.mp_gacha_trade(world, o, m.count); X.mp_dealloc(o); return got; }
+  if (m.op === 'where') {
+    const o = X.mp_alloc(8); X.mp_agent_xz(world, m.agent, o); const [x, z] = new Float32Array(mem.buffer, o, 2); X.mp_dealloc(o);
+    return Number.isNaN(x) ? null : { x, z, y: X.mp_ground_y(world, x, z) };
+  }
+  if (m.op === 'figure') {
+    // a person made up from the legend's look, modelled as the block figure (frame 0) or the anime one (idle)
+    const L = m.legend, p = X.mp_alloc(PERSON);
+    const b = new Uint8Array(mem.buffer, p, PERSON); b.fill(0);
+    const d = new DataView(mem.buffer, p, PERSON);
+    const hex = (h) => parseInt(h.replace('#', ''), 16) >>> 0;
+    d.setFloat32(16, 1, true);
+    d.setInt32(20, L.female ? 8 : 0, true);
+    [L.skin, L.hair, L.shirt, L.pants, L.shoes].forEach((c, i) => d.setUint32(24 + i * 4, hex(c), true));
+    d.setInt32(44, L.style, true);
+    new Uint8Array(mem.buffer, p + 72, 16).set(new TextEncoder().encode(L.held.slice(0, 15)));
+    const mesh = m.style === 'anime'
+      ? takeMesh(X.mp_person_mesh(p, clips.idle, 0.4, 0), { uv: true, idx: true, nor: true })
+      : takeMesh(X.mp_person_block_mesh(p, 0), { uv: true, idx: true, nor: true });
+    X.mp_dealloc(p);
+    if (mesh) smooth(mesh, groupsOf(mesh.pos));
+    if (mesh) gachaTransfer.push(mesh.pos.buffer, mesh.uv.buffer, mesh.idx.buffer, mesh.nor.buffer);
+    return mesh;
+  }
+  return null;
+}
+
 let peopleBuf = 0;
 const MP_FEMALE = 8, MP_CHILD = 16;
 function people(now) {
@@ -144,6 +199,8 @@ function people(now) {
     const fx = d.getFloat32(12, true), fz = d.getFloat32(16, true), flags = d.getInt32(20, true);
     seen.add(id);
     const rec = { id, x, y: X.mp_ground_y(world, x, z), z, heading: Math.atan2(fx, fz), sleeping: !!(flags & MP_SLEEPING) };
+    const legend = (flags >> 8) & 7;
+    if (legend) rec.legend = legend - 1;
     if (style === 'block') {
       // the frame from the game clock: two steps a walk cycle, a swing while working
       const phase = Math.floor(simTime * 4 + (id % 7) * 0.5);
@@ -154,6 +211,7 @@ function people(now) {
       rec.model = key;
       if (!sentModels.has(key)) {
         const mesh = takeMesh(X.mp_person_block_mesh(p, frame), { uv: true, idx: true, nor: true });
+        if (mesh) smooth(mesh, groupsOf(mesh.pos));
         sentModels.add(key);
         if (mesh) { models.push({ key, mesh }); transfer.push(mesh.pos.buffer, mesh.uv.buffer, mesh.idx.buffer, mesh.nor.buffer); }
       }
@@ -172,6 +230,8 @@ function people(now) {
         const fresh = shape.get(id) !== key;
         const mesh = takeMesh(m, { uv: fresh, idx: fresh, nor: true });
         if (mesh) {
+          if (fresh || !groupsById.has(id)) groupsById.set(id, groupsOf(mesh.pos));
+          smooth(mesh, groupsById.get(id));
           mesh.fresh = fresh;
           rec.mesh = mesh;
           transfer.push(mesh.pos.buffer, mesh.nor.buffer);
@@ -183,7 +243,7 @@ function people(now) {
     }
     list.push(rec);
   }
-  for (const id of [...shape.keys()]) if (!seen.has(id)) { shape.delete(id); posedAt.delete(id); }
+  for (const id of [...shape.keys()]) if (!seen.has(id)) { shape.delete(id); posedAt.delete(id); groupsById.delete(id); }
   return { list, transfer, models, reset };
 }
 
@@ -245,8 +305,10 @@ onmessage = async (e) => {
   } else if (m.t === 'drop') {
     const i = queue.findIndex((c) => c.cx === m.cx && c.cy === m.cy);
     if (i >= 0) queue.splice(i, 1);
+  } else if (m.t === 'gacha') {
+    postMessage({ t: 'gacha', id: m.id, data: gacha(m) }, gachaTransfer.splice(0));
   } else if (m.t === 'style') {
-    style = m.style; sentModels.clear(); shape.clear(); posedAt.clear();
+    style = m.style; sentModels.clear(); shape.clear(); posedAt.clear(); groupsById.clear();
   } else if (m.t === 'speed') {
     speed = m.speed; paused = m.speed === 0;
   }

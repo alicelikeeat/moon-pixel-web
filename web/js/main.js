@@ -1,5 +1,6 @@
 // MoonPixel on the web: the page draws (Three.js), the worker runs the game (the Swift core as WebAssembly).
 import * as THREE from './vendor/three.module.min.js';
+import { initGacha, openGacha } from './gacha.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 7) || 7;
@@ -40,6 +41,28 @@ const SUN_DIR = new THREE.Vector3(0.55, 1.1, 0.45).normalize();
 // inside out (the outline), which must be seen from behind only.
 const solidMat = new THREE.MeshLambertMaterial({ side: THREE.FrontSide });
 const peopleMat = new THREE.MeshLambertMaterial({ side: THREE.FrontSide });
+// one clean ink line round each figure: the figure again, a touch bigger along its smoothed normals, seen
+// from inside. The width follows the distance so the line stays about two pixels wide on screen.
+const outlineMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  uniforms: { ink: { value: new THREE.Color(0x1c1828) } },
+  vertexShader: `
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vec3 n = normalize(normalMatrix * normal);
+      mv.xyz += n * clamp(-mv.z * 0.0018, 0.006, 0.09);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `uniform vec3 ink; void main() { gl_FragColor = vec4(ink, 1.0); }`,
+});
+const outlines = params.get('outline') !== '0';
+function figureMesh(g) {
+  const m = new THREE.Mesh(g, peopleMat);
+  m.castShadow = true;
+  if (outlines) m.add(new THREE.Mesh(g, outlineMat));
+  return m;
+}
+function setFigure(m, g) { m.geometry = g; if (m.children[0]) m.children[0].geometry = g; }
 let spriteMat = null;
 
 // people: 'block' (iOS's plain 3D figures) or 'anime' (the rigged anime figures); remembered on this device
@@ -294,11 +317,14 @@ function setStyleSoon(s) { setStyle(s); }
 $('follow').addEventListener('click', followNext);
 addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'f') followNext(); });
 
+const ringGeo = new THREE.RingGeometry(0.38, 0.52, 32);
+const RING_COLORS = [0x5ab0ff, 0xb06cff, 0xffb02e, 0xff4a5e, 0xfff3c4];
 function dropPerson(id) {
   const m = people.get(id);
   if (!m) return;
   scene.remove(m);
   if (!m.userData.shared) m.geometry.dispose();
+  if (m.userData.ring) m.userData.ring.material.dispose();
   people.delete(id);
   if (follow === id) follow = null;
 }
@@ -314,15 +340,15 @@ function updatePeople(frame) {
     if (p.model) {
       const g = blockModels.get(p.model);
       if (g) {
-        if (!mesh) { mesh = new THREE.Mesh(g, peopleMat); mesh.castShadow = true; mesh.userData.shared = true; people.set(p.id, mesh); scene.add(mesh); }
-        else if (mesh.geometry !== g) mesh.geometry = g;
+        if (!mesh) { mesh = figureMesh(g); mesh.userData.shared = true; people.set(p.id, mesh); scene.add(mesh); }
+        else if (mesh.geometry !== g) setFigure(mesh, g);
       }
     } else if (p.mesh) {
       if (p.mesh.fresh || !mesh) {
         if (!p.mesh.idx) continue;            // a re-pose for a model this page no longer has: wait for a fresh one
         const g = geometry(p.mesh, { uv: true });
-        if (mesh) { mesh.geometry.dispose(); mesh.geometry = g; }
-        else { mesh = new THREE.Mesh(g, peopleMat); mesh.castShadow = true; people.set(p.id, mesh); scene.add(mesh); }
+        if (mesh) { mesh.geometry.dispose(); setFigure(mesh, g); }
+        else { mesh = figureMesh(g); people.set(p.id, mesh); scene.add(mesh); }
       } else if (mesh) {
         const attr = mesh.geometry.getAttribute('position');
         if (attr.array.length === p.mesh.pos.length) {
@@ -333,14 +359,28 @@ function updatePeople(frame) {
       }
     }
     if (!mesh) continue;
+    // a summoned legend stands in a ring of their rarity's colour
+    if (p.legend !== undefined && !mesh.userData.ring) {
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: RING_COLORS[p.legend], transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04;
+      mesh.userData.ring = ring; mesh.add(ring);
+    }
     mesh.position.set(p.x, p.y, p.z);
     mesh.rotation.set(0, p.heading, p.sleeping ? Math.PI / 2 : 0, 'YXZ');
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) dropPerson(id);
 }
 
+let rpcId = 0;
+const rpcWait = new Map();
+function request(op, extra = {}) {
+  return new Promise((resolve) => { const id = ++rpcId; rpcWait.set(id, resolve); worker.postMessage({ t: 'gacha', id, op, ...extra }); });
+}
+let palTex = null, speedBefore = 1, curSpeed = 1;
+
 worker.onmessage = (e) => {
   const m = e.data;
+  if (m.t === 'gacha') { const r = rpcWait.get(m.id); rpcWait.delete(m.id); if (r) r(m.data); return; }
   if (m.t === 'progress') {
     $('status').textContent =
       m.stage === 'download' ? `正在下载游戏核心 ${(m.done / 1048576).toFixed(0)} / ${(m.total / 1048576).toFixed(0)} MB` :
@@ -355,12 +395,17 @@ worker.onmessage = (e) => {
     spriteBillboardMat.uniforms.map.value = atlas;
     const pal = m.palette, row = pal.w * 4, px = new Uint8Array(pal.data.length);
     for (let y = 0; y < pal.h; y++) px.set(pal.data.subarray((palFlip ? pal.h - 1 - y : y) * row, (palFlip ? pal.h - y : y + 1) * row), y * row);
-    const palTex = new THREE.DataTexture(px, pal.w, pal.h, THREE.RGBAFormat);
+    palTex = new THREE.DataTexture(px, pal.w, pal.h, THREE.RGBAFormat);
     palTex.magFilter = THREE.NearestFilter; palTex.minFilter = THREE.NearestFilter; palTex.generateMipmaps = false; palTex.needsUpdate = true;
     solidMat.map = palTex; peopleMat.map = palTex; solidMat.needsUpdate = peopleMat.needsUpdate = true;
     console.log(`MoonPixel core ${m.version}: loaded in ${m.loadMs.toFixed(0)} ms, world made in ${m.worldMs.toFixed(0)} ms`);
     perf.version = m.version; perf.loadMs = m.loadMs; perf.worldMs = m.worldMs;
     ready = true;
+    initGacha({
+      request, style: () => style, palette: () => palTex, outline: () => outlineMat,
+      pause: (on) => { if (on) { speedBefore = curSpeed; worker.postMessage({ t: 'speed', speed: 0 }); } else worker.postMessage({ t: 'speed', speed: speedBefore }); },
+      flyTo: (at) => { follow = null; cam.x = at.x; cam.z = at.z; cam.dist = 9; },
+    }).then(() => { $('summon').disabled = false; });
   } else if (m.t === 'frame') {
     lastFrame = m;
     if (!cam.placed && m.people.length) {     // start where most villagers are together
@@ -408,12 +453,14 @@ function setStyle(next) {
   worker.postMessage({ t: 'style', style });
 }
 $('style').textContent = style === 'block' ? '方块' : '动漫';
+$('summon').addEventListener('click', () => openGacha());
 $('style').addEventListener('click', () => setStyle(style === 'block' ? 'anime' : 'block'));
 
 for (const b of document.querySelectorAll('[data-speed]')) {
   b.addEventListener('click', () => {
     for (const o of document.querySelectorAll('[data-speed]')) o.classList.toggle('on', o === b);
-    worker.postMessage({ t: 'speed', speed: Number(b.dataset.speed) });
+    curSpeed = Number(b.dataset.speed);
+    worker.postMessage({ t: 'speed', speed: curSpeed });
   });
 }
 

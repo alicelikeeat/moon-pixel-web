@@ -47,7 +47,13 @@ func json<T: Encodable>(_ v: T) -> String { (try? JSONEncoder().encode(v)).map {
 struct LegendOut: Encodable {
     let key, zh, en, years, yearsEn, regionZh, regionEn, titleZh, titleEn, rarity, role, blurbZh, blurbEn, color: String
     let rank: Int
+    /// The look, to model the figure for the card: colours as #rrggbb, the hair style, what they carry.
+    let skin, hair, shirt, pants, shoes, held: String
+    let style: Int
+    let female: Bool
     init(_ l: Legend) {
+        let k = l.look
+        skin = k.skin; hair = k.hair; shirt = k.shirt; pants = k.pants; shoes = k.shoes; style = k.style; held = l.held; female = l.female
         key = l.key; zh = l.zh; en = l.en; years = l.years; yearsEn = l.yearsEn; regionZh = l.regionZh; regionEn = l.regionEn
         titleZh = l.titleZh; titleEn = l.titleEn; rarity = l.rarity.label; role = l.role.rawValue; blurbZh = l.blurbZh; blurbEn = l.blurbEn
         color = l.rarity.color; rank = l.rarity.rawValue
