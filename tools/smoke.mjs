@@ -47,6 +47,9 @@ for (const part of [0, 1, 2]) {
   const p = new Float32Array(mem.buffer, pos, vc * 3);
   let minX = Infinity, maxX = -Infinity;
   for (let i = 0; i < p.length; i += 3) { minX = Math.min(minX, p[i]); maxX = Math.max(maxX, p[i]); }
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 1; i < p.length; i += 3) { minY = Math.min(minY, p[i]); maxY = Math.max(maxY, p[i]); }
+  console.log(`  y ${minY.toFixed(2)}..${maxY.toFixed(2)}`);
   console.log(`chunk 0,0 part ${part}: ${vc} vertices, ${ic / 3} triangles, x ${minX.toFixed(1)}..${maxX.toFixed(1)} (${ms.toFixed(0)} ms)`);
   X.mp_dealloc(pos);
   X.mp_mesh_free(m);
@@ -65,6 +68,19 @@ if (n > 0) {
   X.mp_mesh_counts(m, counts, counts + 4);
   const [vc] = new Int32Array(mem.buffer, counts, 2);
   console.log(`person model: ${vc} vertices (${(performance.now() - t).toFixed(0)} ms, first time)`);
+  {
+    const pos = X.mp_alloc(vc * 12), uv = X.mp_alloc(vc * 8);
+    X.mp_mesh_copy(m, pos, 0, uv, 0);
+    const p = new Float32Array(mem.buffer, pos, vc * 3), u = new Float32Array(mem.buffer, uv, vc * 2);
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i++) { lo[i % 3] = Math.min(lo[i % 3], p[i]); hi[i % 3] = Math.max(hi[i % 3], p[i]); }
+    let ulo = [Infinity, Infinity], uhi = [-Infinity, -Infinity];
+    for (let i = 0; i < u.length; i++) { ulo[i % 2] = Math.min(ulo[i % 2], u[i]); uhi[i % 2] = Math.max(uhi[i % 2], u[i]); }
+    const px = d.getFloat32(4, true), pz = d.getFloat32(8, true);
+    console.log(`person box ${lo.map((v) => v.toFixed(2))} .. ${hi.map((v) => v.toFixed(2))}, uv ${ulo.map((v) => v.toFixed(3))} .. ${uhi.map((v) => v.toFixed(3))}`);
+    console.log(`ground under the person: ${X.mp_ground_y(w, px, pz).toFixed(2)}; flags ${d.getInt32(20, true)}`);
+    X.mp_dealloc(pos); X.mp_dealloc(uv);
+  }
   t = performance.now();
   for (let i = 0; i < 20; i++) X.mp_mesh_free(X.mp_person_mesh(buf, clip, 1 + i * 0.05, 0));
   console.log(`re-pose: ${((performance.now() - t) / 20).toFixed(2)} ms`);
