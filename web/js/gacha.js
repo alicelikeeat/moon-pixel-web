@@ -162,7 +162,8 @@ function cardHTML(l, url, extra = '') {
     <div class="gcard-art">${url ? `<img src="${url}" alt="">` : ''}</div>
     <div class="gcard-name">${l.zh}</div>
     <div class="gcard-en">${l.en}</div>
-    <div class="gcard-meta">${ROLE_ICON[l.role]} ${ROLE[l.role]} +${BOOST[l.rank]}% · ${l.years}</div>
+    <div class="gcard-meta">${ROLE_ICON[l.role]} ${ROLE[l.role]} +${BOOST[l.rank]}%</div>
+    <div class="gcard-years">${l.years}</div>
     ${extra}
   </div>`;
 }
