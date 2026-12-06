@@ -247,6 +247,8 @@ struct NationOut: Encodable {
     let allies, foes: [String]
     let founder: String?
     let legends: Int
+    let crystals: Int
+    let ruler: String?
 }
 struct RelationOut: Encodable { let a, b, ca, cb: String; let state: Int; let value: Double; let pact: Bool }
 struct NationsOut: Encodable { let nations: [NationOut]; let relations: [RelationOut] }
@@ -257,7 +259,9 @@ struct NationsOut: Encodable { let nations: [NationOut]; let relations: [Relatio
         NationOut(id: i.id, name: i.name, color: i.color, leader: i.leader, tech: i.tech, pop: i.pop, towns: i.towns, soldiers: i.soldiers,
                   food: i.food, pressure: i.pressure, fatigue: i.fatigue, share: i.share, landless: i.landless, atWar: i.atWar,
                   allies: i.allies.map { $0.name }, foes: i.foes,
-                  founder: s.realm.nation(i.id)?.founder.flatMap { Legends.byKey[$0]?.zh }, legends: legendsBy[i.id] ?? 0)
+                  founder: s.realm.nation(i.id)?.founder.flatMap { Legends.byKey[$0]?.zh }, legends: legendsBy[i.id] ?? 0,
+                  crystals: s.gacha.treasury?[i.id] ?? 0,
+                  ruler: s.realm.nation(i.id).flatMap { s.agents[$0.leader] }.flatMap { s.legend(of: $0) }.map { "\($0.zh)（\($0.rarity.label)）" })
     }
     let rels = s.realm.relations.compactMap { r -> RelationOut? in
         guard let a = s.realm.nation(r.a), let b = s.realm.nation(r.b), (a.status ?? 0) != 2, (b.status ?? 0) != 2 else { return nil }

@@ -114,3 +114,11 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 .lvl { position: fixed; left: 0; top: 0; z-index: 5; pointer-events: none; font: 800 12px/1 -apple-system, sans-serif; color: #fff;
   background: rgba(30, 40, 80, 0.72); padding: 4px 8px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
 .lvl[hidden] { display: none; }
+
+.chip.on { background: #2a3a6a; color: #fff; }
+.chip.wide { width: 100%; margin-top: 10px; }
+.caption { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px); transform: translate(-50%, -8px); z-index: 6;
+  max-width: min(560px, calc(100vw - 24px)); padding: 9px 16px; border-radius: 14px; font-size: 14px; font-weight: 600; text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity 0.5s, transform 0.5s; }
+.caption.show { opacity: 1; transform: translate(-50%, 0); animation: fadeout 8s forwards; }
+@keyframes fadeout { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }

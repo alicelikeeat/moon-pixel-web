@@ -20,7 +20,7 @@ export async function initGacha(opts) {
   <div class="gacha" id="gacha" hidden>
     <div class="gpanel glass">
       <div class="ghead">
-        <div class="gtitle">群星召唤 <span>历史名人</span></div>
+        <div class="gtitle">天意召唤 <span>历史名人</span></div>
         <button class="gclose" id="gclose" aria-label="关闭">✕</button>
       </div>
       <div class="gtabs" role="tablist">
@@ -41,7 +41,7 @@ export async function initGacha(opts) {
           <button class="gbtn gold" id="g10"><b>召唤 ×10</b><span><i class="crystal"></i>1600</span></button>
         </div>
         <div class="gtrade" id="gtrade"></div>
-        <div class="gnote">月晶只能在游戏里获得：每个游戏日 80，或用背包里的月矿、金矿兑换。不涉及真钱。</div>
+        <div class="gnote">你是旁观者，这是「天意」：名人降临到镜头附近的城镇。各国也会用自己挖到的矿自己召唤名人。月晶只能在游戏里获得：每个游戏日 80，或用居民上缴的月矿、金矿兑换。不涉及真钱。</div>
       </div>
       <div class="gbody" id="gtab-album" hidden><div class="galbum" id="galbum"></div></div>
       <div class="gbody" id="gtab-rules" hidden><div class="grules" id="grules"></div></div>

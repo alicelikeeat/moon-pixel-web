@@ -115,7 +115,7 @@ function pan(dx, dz) {   // screen-relative move, tiles
 
 const pointers = new Map();
 let pinch = null;
-canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey }); pinch = null; hideHint(); });
+canvas.addEventListener('pointerdown', (e) => { handsOn(); canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey }); pinch = null; hideHint(); });
 canvas.addEventListener('pointerup', (e) => { pointers.delete(e.pointerId); pinch = null; });
 canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); pinch = null; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -138,7 +138,7 @@ canvas.addEventListener('pointermove', (e) => {
     pinch = { mid, gap };
   }
 });
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY * 0.0012); hideHint(); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); handsOn(); cam.dist *= Math.exp(e.deltaY * 0.0012); hideHint(); }, { passive: false });
 
 const keys = new Set();
 addEventListener('keydown', (e) => {
@@ -330,7 +330,9 @@ window.__moonpixelFollow = followNext;
 window.__moonpixelSample = () => [...people].map(([id, m]) => [id, m.position.x, m.position.z]);
 window.__moonpixelStyle = setStyleSoon;
 function setStyleSoon(s) { setStyle(s); }
-$('follow').addEventListener('click', followNext);
+$('follow').addEventListener('click', () => { handsOn(); followNext(); $('settings').hidden = true; });
+$('director').addEventListener('click', () => setDirector(!director));
+$('director').classList.toggle('on', director);
 addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'f') followNext(); });
 
 const ringGeo = new THREE.RingGeometry(0.38, 0.52, 32);
@@ -566,6 +568,60 @@ function placeLabels() {
   for (const [id, el] of labels) if (!seen.has(id)) { el.remove(); labels.delete(id); }
 }
 
+// ---- the director: the camera goes where history is being made --------------------------------------------
+// New entries of the chronicle (wars, cities founded and taken, legends arriving, crowned, summoned) are
+// filmed one after another with a caption; between them the camera visits legends and towns. Touching the
+// controls hands the camera back for half a minute.
+const STORY = new Set(['war', 'truce', 'peace', 'captured', 'capture', 'founded', 'revived', 'unified', 'split', 'annex', 'monument',
+  'legend_arrives', 'legend_realm', 'legend_crowned', 'nation_summons', 'legend_recruits', 'extinct', 'ally_aid', 'pact', 'capital_moved']);
+let director = (saved('director') ?? '1') === '1' && !params.has('shot');
+let dirAt = 0, dirShotUntil = 0, dirLastT = -1, dirQueue = [], dirHandsOff = 0, dirTarget = null, dirOrbit = 0;
+function setDirector(on) {
+  director = on; save('director', on ? '1' : '0');
+  $('director').classList.toggle('on', on);
+  if (!on) { dirTarget = null; $('caption').classList.remove('show'); }
+}
+function caption(text) {
+  const c = $('caption');
+  c.textContent = text;
+  c.classList.remove('show'); void c.offsetWidth; c.classList.add('show');
+}
+async function directorTick(now, dt) {
+  if (!director || now < dirHandsOff) return;
+  if (now - dirAt > 3000) {
+    dirAt = now;
+    const list = (await request('chronicle', { major: 0, limit: 12 })) || [];
+    if (dirLastT < 0) dirLastT = list.length ? list[0].t : 0;            // start from now, not from the past
+    for (const e of [...list].reverse()) if (e.t > dirLastT && (STORY.has(e.kind) || e.major)) dirQueue.push(e);
+    if (list.length) dirLastT = Math.max(dirLastT, list[0].t);
+    if (dirQueue.length > 6) dirQueue = dirQueue.slice(-6);
+  }
+  if (now > dirShotUntil) {
+    const e = dirQueue.shift();
+    if (e) {
+      follow = null;
+      dirTarget = { x: e.x, z: e.z }; dirOrbit = 0.12;
+      cam.dist = 28; cam.pitch = 0.75;
+      caption(`第 ${e.day} 天 · ${e.text}`);
+      dirShotUntil = now + 9000;
+    } else {
+      // nothing new: a legend, or else a town, for a while
+      const legends = lastFrame ? lastFrame.people.filter((p) => p.legend !== undefined) : [];
+      if (legends.length && Math.random() < 0.6) {
+        const p = legends[Math.floor(Math.random() * legends.length)];
+        dirTarget = null; follow = p.id; cam.dist = 11; dirOrbit = 0.08;
+      } else if (townList.length) {
+        const t = townList[Math.floor(Math.random() * townList.length)];
+        follow = null; dirTarget = { x: t.x, z: t.z }; cam.dist = 42; cam.pitch = 0.9; dirOrbit = 0.06;
+      }
+      dirShotUntil = now + 14000;
+    }
+  }
+  if (dirTarget) { cam.x += (dirTarget.x - cam.x) * Math.min(1, dt * 1.2); cam.z += (dirTarget.z - cam.z) * Math.min(1, dt * 1.2); }
+  cam.yaw += dirOrbit * dt;
+}
+function handsOn() { if (director) { dirHandsOff = performance.now() + 30000; dirTarget = null; } }
+
 function clock(t) {
   const s = Math.floor(t), h = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60;
   return (h ? h + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0');
@@ -619,7 +675,8 @@ function frame(now) {
   if (keys.has('q')) cam.yaw += dt * 1.5;
   if (keys.has('e')) cam.yaw -= dt * 1.5;
   mx += stick.x; mz += stick.y;
-  if (mx || mz || pointers.size) follow = null;
+  if (mx || mz) handsOn();
+  if (mx || mz || (pointers.size && !director)) follow = null;
   const f = follow !== null && people.get(follow);
   if (f) { cam.x += (f.position.x - cam.x) * Math.min(1, dt * 5); cam.z += (f.position.z - cam.z) * Math.min(1, dt * 5); }
   if (mx || mz) pan(mx * dt * cam.dist * 0.9, mz * dt * cam.dist * 0.9);
@@ -631,7 +688,7 @@ function frame(now) {
     stream();
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }
   }
-  if (ready && cam.placed) { updateProps(now); updateStatus(now); applySky(now, dt); placeLabels(); }
+  if (ready && cam.placed) { updateProps(now); updateStatus(now); applySky(now, dt); placeLabels(); directorTick(now, dt); }
   // the level of the villager being followed, over their head
   const lv = $('lvl');
   const fp = follow !== null && lastFrame && lastFrame.people.find((q) => q.id === follow);

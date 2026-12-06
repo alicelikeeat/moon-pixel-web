@@ -16,7 +16,7 @@
   <div class="stats"><span id="pop">—</span><span id="clock">—</span></div>
  <button class="chip summon" id="summon" disabled title="召唤历史名人">✦ 召唤</button>
   <button class="chip" id="style" title="人物风格：方块 / 动漫">方块</button>
-  <button class="chip" id="follow" title="跟随一位居民（F）">跟随</button>
+  <button class="chip" id="director" title="导演镜头：自动去拍正在发生的大事">🎬 导演</button>
   <button class="chip" id="gear" title="设置" aria-label="设置">⚙︎</button>
   <div class="speeds" role="group" aria-label="速度">
     <button data-speed="0" title="暂停">❚❚</button>
@@ -27,16 +27,18 @@
 </header>
 
 <div class="labels" id="labels"></div>
+<div class="caption glass" id="caption"></div>
 <div class="lvl" id="lvl" hidden></div>
 
 <div class="glass settings" id="settings" hidden>
   <label>人物大小 <b id="sizeval">1.5×</b>
     <input type="range" id="size" min="1" max="2.5" step="0.1" value="1.5">
   </label>
+  <button class="chip wide" id="follow" title="跟随一位居民（F）">跟随一位居民</button>
   <div class="settings-note">「日漫」风格的人物来自 VRoid 的 CC0 样例角色</div>
 </div>
 
-<div class="glass hint" id="hint">拖动旋转 · 双指或滚轮缩放 · 右键/双指拖动平移 · WASD 移动 · F 跟随居民</div>
+<div class="glass hint" id="hint">拖动旋转 · 双指或滚轮缩放 · 右键/双指拖动平移 · WASD 移动 · 🎬 导演镜头会自动去拍大事</div>
 
 <div class="stick glass" id="stick" aria-hidden="true"><div class="knob" id="knob"></div></div>
 

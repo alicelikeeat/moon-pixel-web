@@ -52,10 +52,11 @@ async function nations() {
     <div class="ncard" style="--nc:${esc(n.color)}">
       <div class="ncard-head"><i></i><b>${esc(n.name)}</b>${n.founder ? `<span class="tag pg">至神 ${esc(n.founder)} 所建</span>` : ''}${n.atWar ? '<span class="tag war">交战中</span>' : ''}${n.landless ? '<span class="tag">流亡</span>' : ''}</div>
       <div class="ncard-grid">
-        <span>首领</span><b>${esc(n.leader)}</b><span>人口</span><b>${n.pop}</b>
+        <span>首领</span><b>${n.ruler ? '★ ' + esc(n.ruler) : esc(n.leader)}</b><span>人口</span><b>${n.pop}</b>
         <span>城镇</span><b>${n.towns}</b><span>士兵</span><b>${n.soldiers}</b>
         <span>科技</span><b>${esc(n.tech)}</b><span>名人</span><b>${n.legends}</b>
         <span>实力占比</span><b>${pct(n.share)}</b><span>人口压力</span><b>${pct(n.pressure)}</b>
+        <span>国库月晶</span><b>${n.crystals}</b><span></span><b></b>
       </div>
       <div class="bar-line"><i style="width:${Math.min(100, n.share * 100)}%"></i></div>
       ${n.allies.length ? `<div class="ncard-line">盟友：${n.allies.map(esc).join('、')}</div>` : ''}
