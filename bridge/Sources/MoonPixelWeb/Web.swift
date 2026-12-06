@@ -135,3 +135,68 @@ struct DebugOut: Encodable {
                        sampleThink: live.prefix(6).map { $0.thinkT })
     return hand(json(out))
 }
+
+// MARK: what stands in the world besides the ground and the people: roofs, monuments, animals, legion
+// standards, war machines (the iOS 3D view draws these the same way, from the same core models)
+
+struct PropOut: Encodable {
+    let id: String      // the same thing keeps its id
+    let key: String     // its model (mp_prop_mesh); things built alike share one
+    let x, y, z, yaw: Float
+}
+/// Model makers by key, filled while listing (a model is only asked for after it has been listed).
+nonisolated(unsafe) var propMakers: [String: () -> Mesh3D] = [:]
+
+@_cdecl("mp_props") public func mp_props(_ p: OpaquePointer?, _ x: Float, _ z: Float, _ half: Float) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("[]") }
+    let w = s.world
+    if propMakers.count > 3000 { propMakers = [:] }
+    func ground(_ v: Vec2) -> Float { Terrain3D.groundY(world: w, at: v) }
+    var out: [PropOut] = []
+    let cx = Int(x), cz = Int(z), h = Int(half)
+    let reach = Double(half) * 16, centre = Vec2(Double(x) * 16, Double(z) * 16)
+    if w.depth == 0 {
+        for r in s.roofs(minX: cx - h, minY: cz - h, maxX: cx + h, maxY: cz + h) {
+            let key = "roof:\(r.nation):\(r.w):\(r.h)"
+            if propMakers[key] == nil { let n = r.nation, rw = r.w, rh = r.h; propMakers[key] = { Figure3D.roof(nation: n, w: rw, h: rh) } }
+            var y: Float = -100
+            for t in [TilePos(r.x, r.y), TilePos(r.x + r.w - 1, r.y), TilePos(r.x, r.y + r.h - 1), TilePos(r.x + r.w - 1, r.y + r.h - 1)] { y = max(y, ground(t.center)) }
+            out.append(PropOut(id: "roof\(r.building)", key: key, x: Float(r.x), y: y + 1.5, z: Float(r.y), yaw: 0))
+        }
+        for m in s.monuments(near: TilePos(cx, cz), reach: h + 64) {
+            for (i, piece) in Figure3D.livePieces(for: m).enumerated() {
+                let key = "mon:" + piece.key
+                if propMakers[key] == nil { propMakers[key] = piece.mesh }
+                let mid = Vec2(Double(Float(m.x) + piece.x + piece.w / 2), Double(Float(m.y) + piece.z + piece.d / 2)) * 16
+                out.append(PropOut(id: "mon\(m.id):\(i):\(m.removed?.count ?? 0)", key: key, x: Float(m.x) + piece.x, y: ground(mid), z: Float(m.y) + piece.z, yaw: 0))
+            }
+        }
+        for a in s.realm.fauna.animals where abs(a.pos.x - centre.x) < reach && abs(a.pos.y - centre.y) < reach {
+            let sp = a.species
+            for f in 0...1 { let key = "animal:\(a.kind):\(f)"; if propMakers[key] == nil { propMakers[key] = { Figure3D.animal(sp, frame: f) } } }
+            let d = a.to - a.pos
+            let face = a.moving && d.length > 1 ? d : Vec2(a.facing, 0.4)
+            out.append(PropOut(id: "a\(a.id)", key: "animal:\(a.kind):\(a.moving ? 1 : 0)", x: Float(a.pos.x / 16), y: ground(a.pos), z: Float(a.pos.y / 16), yaw: Float(atan2(face.x, face.y))))
+        }
+        for l in s.legionInfos() where abs(l.pos.x - centre.x) < reach * 1.5 && abs(l.pos.y - centre.y) < reach * 1.5 {
+            let key = "std:\(l.color)"
+            if propMakers[key] == nil { let c = l.color; propMakers[key] = { Figure3D.standard(color: RGBA(hex: c)) } }
+            out.append(PropOut(id: "std\(l.id)", key: key, x: Float(l.pos.x / 16), y: ground(l.pos), z: Float(l.pos.y / 16), yaw: 0))
+        }
+        for m in s.machinesInView() where abs(m.pos.x - centre.x) < reach * 1.5 && abs(m.pos.y - centre.y) < reach * 1.5 {
+            let key = "machine:\(m.kind):\(m.color)"
+            if propMakers[key] == nil { let k = m.kind, c = m.color; propMakers[key] = { Figure3D.machine(k, color: RGBA(hex: c)) } }
+            let lift: Float = m.layer == .nearSpace ? 14 : (m.layer == .highAir ? 9 : (m.layer == .lowAir ? 5 : 0))
+            out.append(PropOut(id: "m\(m.id)", key: key, x: Float(m.pos.x / 16), y: ground(m.pos) + lift, z: Float(m.pos.y / 16), yaw: 0))
+        }
+    }
+    return hand(json(out))
+}
+
+/// The model listed under `key` (by mp_props): positions in tiles from its corner, coloured from the palette.
+@_cdecl("mp_prop_mesh") public func mp_prop_mesh(_ key: UnsafePointer<CChar>?) -> OpaquePointer? {
+    guard let key = key, let make = propMakers[String(cString: key)] else { return nil }
+    let m = make()
+    guard !m.isEmpty else { return nil }
+    return OpaquePointer(Unmanaged.passRetained(MeshHandle(m, colors: [])).toOpaque())
+}

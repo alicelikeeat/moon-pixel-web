@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const report = [];
 let failed = false;
-for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot'], ['phone', { width: 390, height: 844 }, '?perf&shot'], ['phone-landscape', { width: 844, height: 390 }, '?perf&shot']]) {
+for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot'], ['town', { width: 1280, height: 800 }, '?perf&shot&warm=1800'], ['phone', { width: 390, height: 844 }, '?perf&shot'], ['phone-landscape', { width: 844, height: 390 }, '?perf&shot']]) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1, hasTouch: name.startsWith('phone'), isMobile: name.startsWith('phone') });
   const logs = [];
   page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));

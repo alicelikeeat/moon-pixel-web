@@ -172,7 +172,7 @@ const base = new URL('../', import.meta.url).href;
 const crowd = new Crowd(scene, base, { max: coarse ? 14 : 28, range: coarse ? 22 : 32 });
 crowd.enabled = style === 'vrm';
 crowd.scale = peopleScale;
-worker.postMessage({ t: 'start', base, style: workerStyle(), seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
+worker.postMessage({ t: 'start', base, warm: Number(params.get('warm') || 0), style: workerStyle(), seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
 
 const chunks = new Map();     // "cx,cy" -> THREE.Group | 'pending'
 const people = new Map();     // id -> THREE.Mesh
@@ -401,7 +401,8 @@ worker.onmessage = (e) => {
     $('status').textContent =
       m.stage === 'download' ? `正在下载游戏核心 ${(m.done / 1048576).toFixed(0)} / ${(m.total / 1048576).toFixed(0)} MB` :
       m.stage === 'cached' ? '从缓存读取游戏核心…' :
-      m.stage === 'compile' ? `正在编译核心（${m.mb.toFixed(0)} MB）…` : '正在生成世界…';
+      m.stage === 'compile' ? `正在编译核心（${m.mb.toFixed(0)} MB）…` :
+      m.stage === 'warm' ? `世界正在发展 ${Math.round(m.done / m.total * 100)}%` : '正在生成世界…';
     if (m.stage === 'download') $('substatus').textContent = '只有第一次需要下载，之后从浏览器缓存读取';
   } else if (m.t === 'ready') {
     const atlas = new THREE.DataTexture(m.atlas.data, m.atlas.w, m.atlas.h, THREE.RGBAFormat);
@@ -456,6 +457,41 @@ worker.onmessage = (e) => {
   }
 };
 worker.onerror = (e) => { $('status').textContent = '启动失败'; $('substatus').textContent = e.message; window.__moonpixelError = e.message; };
+
+// ---- what stands in the world: roofs, monuments, animals, legion standards, war machines ----------------
+const props = new Map();          // id -> Mesh
+const propModels = new Map();     // model key -> BufferGeometry | Promise
+let propsBusy = false, propsAt = 0;
+function propModel(key) {
+  if (!propModels.has(key)) {
+    propModels.set(key, request('propMesh', { key }).then((m) => {
+      const g = m ? geometry(m, { uv: true }) : null;
+      propModels.set(key, g);
+      return g;
+    }));
+  }
+  return propModels.get(key);
+}
+async function updateProps(now) {
+  if (propsBusy || now - propsAt < 400 || !palTex) return;
+  propsBusy = true; propsAt = now;
+  try {
+    const list = (await request('props', { x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 })) || [];
+    const seen = new Set();
+    for (const p of list) {
+      seen.add(p.id);
+      let g = propModel(p.key);
+      if (g instanceof Promise) g = await g;
+      if (!g) continue;
+      let m = props.get(p.id);
+      if (!m) { m = new THREE.Mesh(g, solidMat); m.castShadow = m.receiveShadow = true; props.set(p.id, m); scene.add(m); }
+      else if (m.geometry !== g) m.geometry = g;
+      m.position.set(p.x, p.y, p.z);
+      m.rotation.y = p.yaw;
+    }
+    for (const [id, m] of props) if (!seen.has(id)) { scene.remove(m); props.delete(id); }
+  } finally { propsBusy = false; }
+}
 
 function clock(t) {
   const s = Math.floor(t), h = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60;
@@ -522,13 +558,14 @@ function frame(now) {
     stream();
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }
   }
+  if (ready && cam.placed) updateProps(now);
   if (lastFrame && crowd.enabled) crowd.update(people, lastFrame.people, cam, now / 1000, dt);
   renderer.render(scene, camera);
   perf.frames++;
   if (now - perf.at > 1000) {
     perf.fps = perf.frames * 1000 / (now - perf.at); perf.frames = 0; perf.at = now;
     const avg = chunkMs.length ? chunkMs.reduce((a, b) => a + b, 0) / chunkMs.length : 0;
-    $('perf').textContent = `core ${perf.version ?? '…'}\nfps ${perf.fps.toFixed(0)}  sim ${perf.simMs.toFixed(1)} ms/turn\nchunk ${avg.toFixed(0)} ms  shown ${[...chunks.values()].filter((g) => g !== 'pending').length}\npeople ${people.size}  anime3d ${crowd.live.size}  draws ${renderer.info.render.calls}`;
+    $('perf').textContent = `core ${perf.version ?? '…'}\nfps ${perf.fps.toFixed(0)}  sim ${perf.simMs.toFixed(1)} ms/turn\nchunk ${avg.toFixed(0)} ms  shown ${[...chunks.values()].filter((g) => g !== 'pending').length}\npeople ${people.size}  anime3d ${crowd.live.size}  props ${props.size}  draws ${renderer.info.render.calls}`;
     window.__moonpixelPerf = { fps: perf.fps, simMs: perf.simMs, chunkMs: avg, people: people.size, chunks: chunks.size, loadMs: perf.loadMs, worldMs: perf.worldMs };
   }
   requestAnimationFrame(frame);

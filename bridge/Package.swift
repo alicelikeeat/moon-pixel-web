@@ -7,7 +7,7 @@ let exports = [
     "mp_version", "mp_abi", "mp_world_create", "mp_world_destroy", "mp_world_tick", "mp_world_time",
     "mp_world_population", "mp_ground_y", "mp_people_near", "mp_chunk_mesh", "mp_chunk_ground_rgba",
     "mp_mesh_counts", "mp_mesh_copy", "mp_mesh_colors", "mp_mesh_free", "mp_palette_rgba", "mp_person_mesh",
-    "mp_person_glb", "mp_alloc", "mp_dealloc", "mp_atlas_rgba", "mp_person_size", "mp_person_block_mesh", "mp_legends", "mp_gacha_state", "mp_gacha_summon", "mp_gacha_trade", "mp_agent_xz", "mp_debug",
+    "mp_person_glb", "mp_alloc", "mp_dealloc", "mp_atlas_rgba", "mp_person_size", "mp_person_block_mesh", "mp_legends", "mp_gacha_state", "mp_gacha_summon", "mp_gacha_trade", "mp_agent_xz", "mp_debug", "mp_props", "mp_prop_mesh",
 ]
 
 let package = Package(

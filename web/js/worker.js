@@ -158,6 +158,14 @@ function gacha(m) {
   if (m.op === 'state') return parse(X.mp_gacha_state(world));
   if (m.op === 'summon') return parse(X.mp_gacha_summon(world, m.n, focus.x, focus.z));
   if (m.op === 'trade') { const o = cstr(m.ore); const got = X.mp_gacha_trade(world, o, m.count); X.mp_dealloc(o); return got; }
+  if (m.op === 'props') return parse(X.mp_props(world, m.x, m.z, m.half));
+  if (m.op === 'propMesh') {
+    const k = cstr(m.key);
+    const mesh = takeMesh(X.mp_prop_mesh(k), { uv: true, idx: true, nor: true });
+    X.mp_dealloc(k);
+    if (mesh) gachaTransfer.push(mesh.pos.buffer, mesh.uv.buffer, mesh.idx.buffer, mesh.nor.buffer);
+    return mesh;
+  }
   if (m.op === 'where') {
     const o = X.mp_alloc(8); X.mp_agent_xz(world, m.agent, o); const [x, z] = new Float32Array(mem.buffer, o, 2); X.mp_dealloc(o);
     return Number.isNaN(x) ? null : { x, z, y: X.mp_ground_y(world, x, z) };
@@ -294,6 +302,8 @@ onmessage = async (e) => {
       const t1 = performance.now();
       world = X.mp_world_create(BigInt(m.seed), m.villages, m.per);
       style = m.style || style;
+      // ?warm=N: run the world N game seconds before showing it (towns already built up)
+      for (let t = 0; t < (m.warm || 0); t += 5) { X.mp_world_tick(world, 5); if (t % 300 === 0) postMessage({ t: 'progress', stage: 'warm', done: t, total: m.warm }); }
       const atlas = picture((p, n) => X.mp_atlas_rgba(p, n));
       const palette = picture((p, n) => X.mp_palette_rgba(p, n));
       postMessage({ t: 'ready', version: readCstr(X.mp_version()), loadMs: t1 - t0, worldMs: performance.now() - t1, atlas, palette }, [atlas.data.buffer, palette.data.buffer]);
