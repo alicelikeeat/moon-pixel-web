@@ -211,7 +211,7 @@ function people(now) {
     if (flags & MP_WORKING) rec.working = true;
     if (flags & 8) rec.female = true;
     if (flags & 16) rec.child = true;
-    rec.level = (flags >> 11) & 127;
+    rec.level = (flags >>> 11) & 0xfffff;
     const legend = (flags >> 8) & 7;
     if (legend) rec.legend = legend - 1;
     if (style === 'block') {
