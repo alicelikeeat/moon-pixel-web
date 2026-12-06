@@ -25,7 +25,7 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1, hasTouch: name.startsWith('phone'), isMobile: name.startsWith('phone') });
   const logs = [];
   page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
-  page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+  page.on('pageerror', (e) => { if (logs.filter((l) => l.startsWith('[pageerror]')).length < 4) logs.push(`[pageerror] ${e.message} @ ${(e.stack || '').split('\n').slice(1, 6).join(' | ')}`); });
   const t0 = Date.now();
   await page.goto(`http://localhost:8765/${query}`);
   try {

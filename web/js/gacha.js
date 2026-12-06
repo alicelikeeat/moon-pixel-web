@@ -107,7 +107,7 @@ async function refresh() {
 }
 
 // ---- figures for the cards ---------------------------------------------------------------------------------
-let figRenderer = null, figScene, figCam;
+let figScene = null, figCam, figTarget, figCanvas;
 async function figure(key, dark = false) {
   const style = api.style();
   const id = style + ':' + key + (dark ? ':dark' : '');
@@ -116,11 +116,13 @@ async function figure(key, dark = false) {
   const anime3d = style === 'vrm' && api.vrmFigure ? await api.vrmFigure(l) : null;
   const mesh = anime3d ? null : await api.request('figure', { legend: l, style: style === 'anime' ? 'anime' : 'block' });
   if (!mesh && !anime3d) return '';
-  if (!figRenderer) {
-    const c = document.createElement('canvas');
-    c.width = 240; c.height = 300;
-    figRenderer = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
-    figRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  if (!figScene) {
+    // drawn by the page's own renderer into a picture (a second WebGL context would not share the
+    // characters' materials)
+    figTarget = new THREE.WebGLRenderTarget(240, 300, { samples: 4 });
+    figTarget.texture.colorSpace = THREE.SRGBColorSpace;
+    figCanvas = document.createElement('canvas');
+    figCanvas.width = 240; figCanvas.height = 300;
     figScene = new THREE.Scene();
     figScene.add(new THREE.HemisphereLight(0xffffff, 0xb0a090, 0.75 * Math.PI));
     const sun = new THREE.DirectionalLight(0xfff0e0, 0.5 * Math.PI);
@@ -152,9 +154,23 @@ async function figure(key, dark = false) {
   const h = bb.max.y - bb.min.y;
   figCam.position.set(0, bb.min.y + h * 0.55, h * 2.25);
   figCam.lookAt(0, bb.min.y + h * 0.5, 0);
-  figRenderer.setClearColor(0x000000, 0);
-  figRenderer.render(figScene, figCam);
-  const url = figRenderer.domElement.toDataURL('image/png');
+  const r = api.renderer();
+  const prevTarget = r.getRenderTarget(), prevClear = r.getClearAlpha(), prevShadow = r.shadowMap.enabled;
+  const prevColor = new THREE.Color(); r.getClearColor(prevColor);
+  r.setRenderTarget(figTarget);
+  r.setClearColor(0x000000, 0);
+  r.clear();
+  r.render(figScene, figCam);
+  const px = new Uint8Array(240 * 300 * 4);
+  r.readRenderTargetPixels(figTarget, 0, 0, 240, 300, px);
+  r.setRenderTarget(prevTarget);
+  r.setClearColor(prevColor, prevClear);
+  // rows come bottom first
+  const img = new ImageData(240, 300);
+  for (let y = 0; y < 300; y++) img.data.set(px.subarray((299 - y) * 960, (300 - y) * 960), y * 960);
+  figCanvas.getContext('2d').putImageData(img, 0, 0);
+  const url = figCanvas.toDataURL('image/png');
+  void prevShadow;
   figScene.remove(m); if (g) g.dispose(); if (mat) mat.dispose();
   art.set(id, url);
   return url;

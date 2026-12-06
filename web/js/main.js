@@ -169,7 +169,7 @@ function hideHint() { clearTimeout(hintTimer); $('hint').classList.add('gone'); 
 // ---- the worker --------------------------------------------------------------------------------------------
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const base = new URL('../', import.meta.url).href;
-const crowd = new Crowd(scene, base, { max: coarse ? 14 : 28, range: coarse ? 22 : 32 });
+const crowd = new Crowd(scene, base, { max: coarse ? 10 : 24, range: coarse ? 20 : 30 });
 crowd.enabled = style === 'vrm';
 crowd.scale = peopleScale;
 worker.postMessage({ t: 'start', base, warm: Number(params.get('warm') || 0), style: workerStyle(), seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
@@ -422,7 +422,7 @@ worker.onmessage = (e) => {
     ready = true;
     initGacha({
       request, style: () => style, palette: () => palTex, outline: () => outlineMat,
-      vrmFigure: (l) => crowd.figure(l.female, l.key),
+      vrmFigure: (l) => crowd.figure(l.female, l.key), renderer: () => renderer,
       pause: (on) => { if (on) { speedBefore = curSpeed; worker.postMessage({ t: 'speed', speed: 0 }); } else worker.postMessage({ t: 'speed', speed: speedBefore }); },
       flyTo: (at) => { follow = null; cam.x = at.x; cam.z = at.z; cam.dist = 9; },
     }).then(() => { $('summon').disabled = false; });
@@ -559,7 +559,10 @@ function frame(now) {
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }
   }
   if (ready && cam.placed) updateProps(now);
-  if (lastFrame && crowd.enabled) crowd.update(people, lastFrame.people, cam, now / 1000, dt);
+  if (lastFrame && crowd.enabled) {
+    try { crowd.update(people, lastFrame.people, cam, now / 1000, dt); }
+    catch (e) { if (!window.__crowdError) { window.__crowdError = e; console.error('anime 3D people:', e); } }
+  }
   renderer.render(scene, camera);
   perf.frames++;
   if (now - perf.at > 1000) {
