@@ -1,0 +1,52 @@
+// Open the built site in Chromium (Playwright), wait for the world, take screenshots and report errors and
+// timings. Usage: node tools/shot.mjs site out   (serves `site` on a local port)
+import { createServer } from 'node:http';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+import { chromium } from 'playwright';
+
+const [root = 'site', out = 'shots'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png' };
+const server = createServer(async (req, res) => {
+  try {
+    let p = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    if (p.endsWith('/')) p += 'index.html';
+    const body = await readFile(join(root, p));
+    res.writeHead(200, { 'content-type': types[extname(p)] ?? 'application/octet-stream' });
+    res.end(body);
+  } catch { res.writeHead(404); res.end(); }
+}).listen(8765);
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const report = [];
+let failed = false;
+for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot'], ['phone', { width: 390, height: 844 }, '?perf&shot']]) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1, hasTouch: name === 'phone', isMobile: name === 'phone' });
+  const logs = [];
+  page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
+  page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+  const t0 = Date.now();
+  await page.goto(`http://localhost:8765/${query}`);
+  try {
+    await page.waitForFunction(() => window.__moonpixelReady || window.__moonpixelError, null, { timeout: 180000 });
+  } catch { logs.push('[timeout] the world did not appear in 3 minutes'); }
+  const readyS = (Date.now() - t0) / 1000;
+  const err = await page.evaluate(() => window.__moonpixelError);
+  await page.waitForTimeout(12000);       // let the chunks stream in and the people move
+  await page.screenshot({ path: `${out}/${name}-1.png` });
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  await page.mouse.down(); await page.mouse.move(viewport.width / 2 + 180, viewport.height / 2 - 60, { steps: 10 }); await page.mouse.up();
+  await page.mouse.wheel(0, -900);
+  await page.waitForTimeout(4000);
+  await page.screenshot({ path: `${out}/${name}-2-closer.png` });
+  const perf = await page.evaluate(() => window.__moonpixelPerf);
+  report.push({ name, readyS, error: err ?? null, perf, logs: logs.slice(0, 40) });
+  if (err) failed = true;
+  await page.close();
+}
+await browser.close();
+server.close();
+await writeFile(`${out}/report.json`, JSON.stringify(report, null, 2));
+console.log(JSON.stringify(report, null, 2));
+if (failed) process.exit(1);

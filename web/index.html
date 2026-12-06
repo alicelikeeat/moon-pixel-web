@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#a9d4f5">
+<title>MoonPixel 网页版</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23243a5e'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23f6e7a8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<header class="glass bar" id="bar">
+  <div class="title">MoonPixel <span class="tag">网页版</span></div>
+  <div class="stats"><span id="pop">—</span><span id="clock">—</span></div>
+  <div class="speeds" role="group" aria-label="速度">
+    <button data-speed="0" title="暂停">❚❚</button>
+    <button data-speed="1" class="on">1×</button>
+    <button data-speed="4">4×</button>
+    <button data-speed="16">16×</button>
+  </div>
+</header>
+
+<div class="glass hint" id="hint">拖动旋转 · 双指或滚轮缩放 · 右键/双指拖动平移 · WASD 移动</div>
+
+<div class="stick glass" id="stick" aria-hidden="true"><div class="knob" id="knob"></div></div>
+
+<div class="loading" id="loading">
+  <div class="glass card">
+    <div class="moon"></div>
+    <div class="ltitle">MoonPixel</div>
+    <div id="status">正在下载游戏核心…</div>
+    <div class="sub" id="substatus">和 iOS 版是同一份 Swift 代码，编译成 WebAssembly 在浏览器里运行</div>
+  </div>
+</div>
+
+<div class="glass perf" id="perf" hidden></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

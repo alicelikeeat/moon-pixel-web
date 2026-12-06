@@ -1,0 +1,173 @@
+// The game runs here, off the page's thread: the core (MoonPixelWeb.wasm, the same Swift code as iOS and PC)
+// ticks the world, and this worker hands the page what to draw: chunk meshes on request, people every frame.
+import { WASI, File, OpenFile, ConsoleStdout } from './vendor/wasi/index.js';
+
+const PERSON = 88;            // sizeof(MPPerson)
+const MAX_PEOPLE = 160;
+const NEAR = 14;              // tiles: full model inside, the lighter crowd model outside
+const MP_MOVING = 1, MP_SLEEPING = 2, MP_WORKING = 4;
+
+let X, mem, world = 0;
+let speed = 1, paused = false;
+let focus = { x: 0, z: 0, half: 112 };
+const queue = [];             // chunk requests
+const posedAt = new Map();    // person id -> real time last posed
+const shape = new Map();      // person id -> "vertices/indices" last sent
+const clips = {};
+
+const u8 = (p, n) => new Uint8Array(mem.buffer, p, n);
+const f32 = (p, n) => new Float32Array(mem.buffer, p, n);
+const u32 = (p, n) => new Uint32Array(mem.buffer, p, n);
+const cstr = (s) => { const b = new TextEncoder().encode(s + '\0'); const p = X.mp_alloc(b.length); u8(p, b.length).set(b); return p; };
+const readCstr = (p) => { const a = new Uint8Array(mem.buffer); let e = p; while (a[e]) e++; return new TextDecoder().decode(a.subarray(p, e)); };
+
+/** A mesh handed out by the core, copied out of wasm memory and freed. */
+function takeMesh(m, want) {
+  if (!m) return null;
+  const counts = X.mp_alloc(8);
+  X.mp_mesh_counts(m, counts, counts + 4);
+  const [vc, ic] = new Int32Array(mem.buffer, counts, 2);
+  X.mp_dealloc(counts);
+  if (!vc || !ic) { X.mp_mesh_free(m); return null; }
+  const pos = X.mp_alloc(vc * 12), nor = X.mp_alloc(vc * 12), uv = X.mp_alloc(vc * 8), idx = X.mp_alloc(ic * 4);
+  X.mp_mesh_copy(m, pos, nor, uv, idx);
+  const out = { vc, ic, pos: f32(pos, vc * 3).slice() };
+  if (want.uv) out.uv = f32(uv, vc * 2).slice();
+  if (want.idx) out.idx = u32(idx, ic).slice();
+  if (want.col) { const c = X.mp_alloc(vc * 4); X.mp_mesh_colors(m, c); out.col = u8(c, vc * 4).slice(); X.mp_dealloc(c); }
+  for (const p of [pos, nor, uv, idx]) X.mp_dealloc(p);
+  X.mp_mesh_free(m);
+  return out;
+}
+
+function picture(fn) {
+  const wh = fn(0, 0), w = wh >>> 16, h = wh & 0xffff;
+  const p = X.mp_alloc(w * h * 4);
+  fn(p, w * h * 4);
+  const data = u8(p, w * h * 4).slice();
+  X.mp_dealloc(p);
+  return { w, h, data };
+}
+
+function chunk(cx, cy) {
+  const t0 = performance.now();
+  const ground = takeMesh(X.mp_chunk_mesh(world, cx, cy, 0), { uv: true, idx: true, col: true });
+  const solid = takeMesh(X.mp_chunk_mesh(world, cx, cy, 1), { idx: true, col: true });
+  const sprites = takeMesh(X.mp_chunk_mesh(world, cx, cy, 2), { uv: true, idx: true });
+  let tex = null;
+  if (ground) {
+    const side = X.mp_chunk_ground_rgba(world, cx, cy, 0, 0);
+    const p = X.mp_alloc(side * side * 4);
+    X.mp_chunk_ground_rgba(world, cx, cy, p, side * side * 4);
+    tex = { w: side, h: side, data: u8(p, side * side * 4).slice() };
+    X.mp_dealloc(p);
+  }
+  const msg = { t: 'chunk', cx, cy, ground, solid, sprites, tex, ms: performance.now() - t0 };
+  const transfer = [];
+  for (const m of [ground, solid, sprites]) if (m) for (const k of ['pos', 'uv', 'idx', 'col']) if (m[k]) transfer.push(m[k].buffer);
+  if (tex) transfer.push(tex.data.buffer);
+  postMessage(msg, transfer);
+}
+
+let peopleBuf = 0;
+function people(now) {
+  const n = X.mp_people_near(world, focus.x, focus.z, focus.half, focus.half, peopleBuf, MAX_PEOPLE);
+  const simTime = X.mp_world_time(world);
+  const list = [], transfer = [], seen = new Set();
+  for (let i = 0; i < n; i++) {
+    const p = peopleBuf + i * PERSON;
+    const d = new DataView(mem.buffer, p, PERSON);
+    const id = d.getInt32(0, true), x = d.getFloat32(4, true), z = d.getFloat32(8, true);
+    const fx = d.getFloat32(12, true), fz = d.getFloat32(16, true), flags = d.getInt32(20, true);
+    seen.add(id);
+    const near = Math.hypot(x - focus.x, z - focus.z) < NEAR;
+    const rec = { id, x, y: X.mp_ground_y(world, x, z), z, heading: Math.atan2(fx, fz), sleeping: !!(flags & MP_SLEEPING) };
+    const every = near ? 1 / 12 : 0.25;
+    if (!posedAt.has(id) || now - posedAt.get(id) >= every * 1000) {
+      const clip = flags & MP_MOVING ? clips.walk : (flags & MP_WORKING ? clips.work : clips.idle);
+      const m = X.mp_person_mesh(p, clip, simTime + (id % 97) * 0.37, near ? 0 : 1);
+      // vertex count and triangles change only when the model does (near/far, a new look): send them then
+      const counts = X.mp_alloc(8);
+      if (m) X.mp_mesh_counts(m, counts, counts + 4);
+      const [vc, ic] = m ? new Int32Array(mem.buffer, counts, 2) : [0, 0];
+      X.mp_dealloc(counts);
+      const key = vc + '/' + ic;
+      const fresh = shape.get(id) !== key;
+      const mesh = takeMesh(m, { idx: fresh, col: fresh });
+      if (mesh) {
+        mesh.fresh = fresh;
+        rec.mesh = mesh;
+        transfer.push(mesh.pos.buffer);
+        if (fresh) transfer.push(mesh.idx.buffer, mesh.col.buffer);
+        shape.set(id, key);
+      }
+      posedAt.set(id, now);
+    }
+    list.push(rec);
+  }
+  for (const id of [...shape.keys()]) if (!seen.has(id)) { shape.delete(id); posedAt.delete(id); }
+  return { list, transfer };
+}
+
+let last = performance.now(), simMs = 0, frames = 0, statsAt = performance.now();
+function loop() {
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - last) / 1000);
+  last = now;
+  const t0 = performance.now();
+  if (!paused && dt > 0) X.mp_world_tick(world, dt * speed);
+  simMs += performance.now() - t0;
+  frames++;
+  // at most one chunk a turn, nearest first, so people keep moving while the ground streams in
+  if (queue.length) {
+    queue.sort((a, b) => Math.hypot(a.cx * 32 + 16 - focus.x, a.cy * 32 + 16 - focus.z) - Math.hypot(b.cx * 32 + 16 - focus.x, b.cy * 32 + 16 - focus.z));
+    const c = queue.shift();
+    chunk(c.cx, c.cy);
+  }
+  const { list, transfer } = people(now);
+  const msg = { t: 'frame', people: list, time: X.mp_world_time(world), population: X.mp_world_population(world), focusY: X.mp_ground_y(world, focus.x, focus.z) };
+  if (now - statsAt > 1000) { msg.simMs = simMs / frames; simMs = 0; frames = 0; statsAt = now; }
+  postMessage(msg, transfer);
+  setTimeout(loop, 33);
+}
+
+onmessage = async (e) => {
+  const m = e.data;
+  if (m.t === 'start') {
+    try {
+      const t0 = performance.now();
+      const wasi = new WASI([], [], [new OpenFile(new File([])), ConsoleStdout.lineBuffered((l) => console.log('[core]', l)), ConsoleStdout.lineBuffered((l) => console.warn('[core]', l))]);
+      const imports = { wasi_snapshot_preview1: wasi.wasiImport };
+      let inst;
+      const res = await fetch(m.url);
+      if (!res.ok) throw new Error(`下载核心失败（${res.status}）`);
+      const bytes = await res.arrayBuffer();
+      postMessage({ t: 'progress', stage: 'compile', mb: bytes.byteLength / 1048576 });
+      inst = (await WebAssembly.instantiate(bytes, imports)).instance;
+      wasi.initialize(inst);
+      X = inst.exports; mem = X.memory;
+      for (const c of ['idle', 'walk', 'work']) clips[c] = cstr(c);
+      peopleBuf = X.mp_alloc(PERSON * MAX_PEOPLE);
+      const size = X.mp_person_size();
+      if (size !== PERSON) throw new Error(`MPPerson 是 ${size} 字节，不是 ${PERSON}`);
+      postMessage({ t: 'progress', stage: 'world' });
+      const t1 = performance.now();
+      world = X.mp_world_create(BigInt(m.seed), m.villages, m.per);
+      const atlas = picture((p, n) => X.mp_atlas_rgba(p, n));
+      postMessage({ t: 'ready', version: readCstr(X.mp_version()), loadMs: t1 - t0, worldMs: performance.now() - t1, atlas }, [atlas.data.buffer]);
+      last = performance.now();
+      loop();
+    } catch (err) {
+      postMessage({ t: 'error', message: String(err && err.stack || err) });
+    }
+  } else if (m.t === 'focus') {
+    focus = { x: m.x, z: m.z, half: m.half };
+  } else if (m.t === 'chunk') {
+    if (!queue.some((c) => c.cx === m.cx && c.cy === m.cy)) queue.push({ cx: m.cx, cy: m.cy });
+  } else if (m.t === 'drop') {
+    const i = queue.findIndex((c) => c.cx === m.cx && c.cy === m.cy);
+    if (i >= 0) queue.splice(i, 1);
+  } else if (m.t === 'speed') {
+    speed = m.speed; paused = m.speed === 0;
+  }
+};

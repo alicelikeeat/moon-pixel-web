@@ -1,0 +1,82 @@
+// The core as WebAssembly, called from Node the way the page's worker calls it: make a world, run it, read
+// people, a chunk and a posed person. Usage: node tools/smoke.mjs path/to/MoonPixelWeb.wasm
+import { readFile } from 'node:fs/promises';
+import { WASI } from 'node:wasi';
+
+const file = process.argv[2] ?? 'site/MoonPixelWeb.wasm';
+const bytes = await readFile(file);
+console.log(`wasm: ${(bytes.length / 1048576).toFixed(1)} MB`);
+const wasi = new WASI({ version: 'preview1' });
+const t0 = performance.now();
+const { instance } = await WebAssembly.instantiate(bytes, { wasi_snapshot_preview1: wasi.wasiImport });
+wasi.initialize(instance);
+const X = instance.exports, mem = X.memory;
+console.log(`instantiated in ${(performance.now() - t0).toFixed(0)} ms`);
+const str = (p) => { const a = new Uint8Array(mem.buffer); let e = p; while (a[e]) e++; return Buffer.from(a.subarray(p, e)).toString(); };
+let failed = false;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
+
+check(X.mp_person_size() === 88, `MPPerson is ${X.mp_person_size()} bytes`);
+console.log(`core ${str(X.mp_version())}, abi ${X.mp_abi()}`);
+let t = performance.now();
+const w = X.mp_world_create(7n, 4, 24);
+console.log(`world made in ${(performance.now() - t).toFixed(0)} ms`);
+check(w !== 0, 'world');
+t = performance.now();
+for (let i = 0; i < 60; i++) X.mp_world_tick(w, 1 / 30);
+const tickMs = (performance.now() - t) / 60;
+console.log(`tick (1/30 s of game time): ${tickMs.toFixed(2)} ms`);
+check(X.mp_world_population(w) > 0, `population ${X.mp_world_population(w)}, time ${X.mp_world_time(w).toFixed(2)}`);
+
+const buf = X.mp_alloc(88 * 64);
+const n = X.mp_people_near(w, 0, 0, 200, 200, buf, 64);
+check(n > 0, `${n} people near the origin`);
+const d = new DataView(mem.buffer, buf, 88);
+console.log(`first person: id ${d.getInt32(0, true)} at ${d.getFloat32(4, true).toFixed(1)}, ${d.getFloat32(8, true).toFixed(1)}`);
+
+const counts = X.mp_alloc(8);
+for (const part of [0, 1, 2]) {
+  t = performance.now();
+  const m = X.mp_chunk_mesh(w, 0, 0, part);
+  const ms = performance.now() - t;
+  if (!m) { console.log(`chunk 0,0 part ${part}: empty`); continue; }
+  X.mp_mesh_counts(m, counts, counts + 4);
+  const [vc, ic] = new Int32Array(mem.buffer, counts, 2);
+  const pos = X.mp_alloc(vc * 12);
+  X.mp_mesh_copy(m, pos, 0, 0, 0);
+  const p = new Float32Array(mem.buffer, pos, vc * 3);
+  let minX = Infinity, maxX = -Infinity;
+  for (let i = 0; i < p.length; i += 3) { minX = Math.min(minX, p[i]); maxX = Math.max(maxX, p[i]); }
+  console.log(`chunk 0,0 part ${part}: ${vc} vertices, ${ic / 3} triangles, x ${minX.toFixed(1)}..${maxX.toFixed(1)} (${ms.toFixed(0)} ms)`);
+  X.mp_dealloc(pos);
+  X.mp_mesh_free(m);
+  if (part === 0) check(vc > 0, 'ground');
+}
+const side = X.mp_chunk_ground_rgba(w, 0, 0, 0, 0);
+check(side > 0, `ground picture ${side} px`);
+const wh = X.mp_atlas_rgba(0, 0);
+check(wh > 0, `atlas ${wh >>> 16} x ${wh & 0xffff}`);
+
+if (n > 0) {
+  const clip = X.mp_alloc(8);
+  new Uint8Array(mem.buffer, clip, 5).set(Buffer.from('walk\0'));
+  t = performance.now();
+  const m = X.mp_person_mesh(buf, clip, 1.0, 0);
+  X.mp_mesh_counts(m, counts, counts + 4);
+  const [vc] = new Int32Array(mem.buffer, counts, 2);
+  console.log(`person model: ${vc} vertices (${(performance.now() - t).toFixed(0)} ms, first time)`);
+  t = performance.now();
+  for (let i = 0; i < 20; i++) X.mp_mesh_free(X.mp_person_mesh(buf, clip, 1 + i * 0.05, 0));
+  console.log(`re-pose: ${((performance.now() - t) / 20).toFixed(2)} ms`);
+  check(vc > 0, 'person model');
+  X.mp_mesh_free(m);
+}
+
+// a longer run: a minute of game time
+t = performance.now();
+for (let i = 0; i < 120; i++) X.mp_world_tick(w, 0.5);
+console.log(`60 s of game time in ${(performance.now() - t).toFixed(0)} ms; population ${X.mp_world_population(w)}`);
+console.log(`memory: ${(mem.buffer.byteLength / 1048576).toFixed(0)} MB`);
+X.mp_world_destroy(w);
+if (failed) process.exit(1);
+console.log('smoke ok');

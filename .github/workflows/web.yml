@@ -1,0 +1,124 @@
+name: Web build
+# MoonPixel in the browser. The game's core is the iOS repository's (the `core` submodule, pinned to a commit);
+# bridge/ builds it into a WebAssembly module, MoonPixelWeb.wasm, which the page (web/) draws with Three.js.
+#
+#   wasm   - the core as WebAssembly (Swift 6.2.1 and its official WebAssembly SDK), shrunk with wasm-opt
+#   check  - the module called from Node (tools/smoke.mjs), then the site in Chromium: screenshots, errors and
+#            timings (tools/shot.mjs), published with the site as the pre-release "web-latest"
+#   deploy - GitHub Pages (Settings -> Pages -> Source: GitHub Actions)
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SWIFT_VERSION: "6.2.1"
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    container: swift:6.2.1-noble
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: WebAssembly SDK
+        run: |
+          apt-get update -qq && apt-get install -y -qq curl binaryen >/dev/null
+          v=$SWIFT_VERSION
+          curl -fsSL -o /tmp/wasm-sdk.tar.gz "https://download.swift.org/swift-$v-release/wasm-sdk/swift-$v-RELEASE/swift-$v-RELEASE_wasm.artifactbundle.tar.gz"
+          sha256sum /tmp/wasm-sdk.tar.gz
+          swift sdk install /tmp/wasm-sdk.tar.gz
+          swift sdk list
+      - name: Build
+        working-directory: bridge
+        run: |
+          sdk=$(swift sdk list | grep -E '_wasm$' | head -1)
+          echo "SDK: $sdk"
+          swift build -c release --swift-sdk "$sdk" --product MoonPixelWeb 2>&1 | tee build.log
+          test ${PIPESTATUS[0]} -eq 0
+          out=$(find .build -name MoonPixelWeb.wasm -path '*release*' | head -1)
+          ls -la "$out"
+          mkdir -p ../out && cp "$out" ../out/MoonPixelWeb.raw.wasm
+        shell: bash
+      - name: Shrink
+        run: |
+          wasm-opt --version
+          if wasm-opt -Os --strip-debug --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
+               --enable-nontrapping-float-to-int --enable-reference-types --enable-multivalue \
+               out/MoonPixelWeb.raw.wasm -o out/MoonPixelWeb.wasm; then echo optimised
+          else echo "wasm-opt failed: shipping the module as built"; cp out/MoonPixelWeb.raw.wasm out/MoonPixelWeb.wasm; fi
+          ls -la out
+          gzip -9 -k -c out/MoonPixelWeb.wasm | wc -c | awk '{printf "gzipped: %.1f MB\n", $1/1048576}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm
+          path: out/MoonPixelWeb.wasm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-build-log
+          path: bridge/build.log
+
+  check:
+    needs: wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm
+          path: out
+      - name: Assemble site
+        run: |
+          mkdir -p site && cp -R web/. site/ && cp out/MoonPixelWeb.wasm site/
+          touch site/.nojekyll
+          du -sh site
+      - name: Core from Node
+        run: node tools/smoke.mjs site/MoonPixelWeb.wasm
+      - name: Site in Chromium
+        run: |
+          npm i --no-save --silent playwright@1.49.1
+          npx playwright install --with-deps chromium >/dev/null
+          node tools/shot.mjs site shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Publish (pre-release web-latest)
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd site && zip -qr ../MoonPixel-Web.zip .)
+          files="MoonPixel-Web.zip"
+          for f in shots/*; do [ -f "$f" ] && files="$files $f"; done
+          gh release delete web-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create web-latest $files --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "MoonPixel Web (latest build)" \
+            --notes "The web version: the game's core (the iOS app's Swift code) as WebAssembly, drawn with Three.js. Play it on GitHub Pages; this zip is the same site to host anywhere. Screenshots are from Chromium in CI. Built from ${GITHUB_SHA::7}."
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
