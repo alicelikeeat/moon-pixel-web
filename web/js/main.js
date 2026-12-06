@@ -18,8 +18,10 @@ scene.background = sky;
 scene.fog = new THREE.Fog(sky, VIEW * 32 * 0.75, VIEW * 32 * 1.35);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000);
 
-const solidMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
-const peopleMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+// front faces only: the core's anime look draws each solid twice, the second time as a dark shell turned
+// inside out (the outline), which must be seen from behind only
+const solidMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.FrontSide });
+const peopleMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.FrontSide });
 let spriteMat = null;
 
 function resize() {
