@@ -69,6 +69,63 @@ function chunk(cx, cy) {
   postMessage(msg, transfer);
 }
 
+// The core comes in pieces (core/manifest.json): small requests survive a phone's patchy connection, each is
+// retried, and once whole the module is kept in the browser's cache, so the next visit loads it from there.
+async function download(base) {
+  const manifest = await fetchRetry(base + 'core/manifest.json?' + Date.now(), 'json');
+  const cacheName = 'moonpixel-core';
+  const key = base + 'core/' + manifest.sha + '.wasm';
+  let cache = null;
+  try { cache = await caches.open(cacheName); } catch { /* no cache here: download every time */ }
+  if (cache) {
+    try {
+      const hit = await cache.match(key);
+      if (hit) { postMessage({ t: 'progress', stage: 'cached' }); return await hit.arrayBuffer(); }
+    } catch { /* a broken cache entry: download again */ }
+  }
+  const out = new Uint8Array(manifest.size);
+  let done = 0, next = 0;
+  const report = () => postMessage({ t: 'progress', stage: 'download', done, total: manifest.packed ?? manifest.size });
+  report();
+  async function lane() {
+    while (next < manifest.parts.length) {
+      const i = next++, part = manifest.parts[i];
+      const buf = new Uint8Array(await fetchRetry(base + 'core/' + part.name, manifest.gzip ? 'gunzip' : 'arrayBuffer'));
+      if (buf.length !== part.size) throw new Error(`第 ${i + 1} 块大小不对（${buf.length} / ${part.size}）`);
+      out.set(buf, part.offset);
+      done += part.packed ?? buf.length;
+      report();
+    }
+  }
+  await Promise.all([lane(), lane(), lane()]);
+  if (cache) {
+    try {
+      for (const k of await cache.keys()) if (k.url !== new URL(key, location.href).href) await cache.delete(k);
+      await cache.put(key, new Response(out, { headers: { 'content-type': 'application/wasm' } }));
+    } catch { /* out of room: fine, it is downloaded again next time */ }
+  }
+  return out.buffer;
+}
+
+async function fetchRetry(url, as) {
+  let last;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      const res = await fetch(url, { cache: attempt ? 'reload' : 'default' });
+      if (!res.ok) throw new Error(`${res.status}`);
+      if (as === 'gunzip') {
+        if (typeof DecompressionStream === 'undefined') throw new Error('这个浏览器太旧，不支持解压（需要 iOS 16.4 / Chrome 80 以上）');
+        return await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      }
+      return await res[as]();
+    } catch (e) {
+      last = e;
+      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+    }
+  }
+  throw new Error(`下载失败：${url.split('/').pop().split('?')[0]}（${last && last.message || last}）`);
+}
+
 let peopleBuf = 0;
 function people(now) {
   const n = X.mp_people_near(world, focus.x, focus.z, focus.half, focus.half, peopleBuf, MAX_PEOPLE);
@@ -139,9 +196,7 @@ onmessage = async (e) => {
       const wasi = new WASI([], [], [new OpenFile(new File([])), ConsoleStdout.lineBuffered((l) => console.log('[core]', l)), ConsoleStdout.lineBuffered((l) => console.warn('[core]', l))]);
       const imports = { wasi_snapshot_preview1: wasi.wasiImport };
       let inst;
-      const res = await fetch(m.url);
-      if (!res.ok) throw new Error(`下载核心失败（${res.status}）`);
-      const bytes = await res.arrayBuffer();
+      const bytes = await download(m.base);
       postMessage({ t: 'progress', stage: 'compile', mb: bytes.byteLength / 1048576 });
       inst = (await WebAssembly.instantiate(bytes, imports)).instance;
       wasi.initialize(inst);

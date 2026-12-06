@@ -101,6 +101,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p site && cp -R web/. site/ && cp out/MoonPixelWeb.wasm site/
+          python3 tools/split.py out/MoonPixelWeb.wasm site/core
           touch site/.nojekyll
           du -sh site
       - name: Core from Node
@@ -141,3 +142,11 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Check the live site
+        run: |
+          url="${{ steps.deployment.outputs.page_url }}"
+          sleep 20
+          curl -fsS "${url}core/manifest.json" | head -c 400; echo
+          first=$(curl -fsS "${url}core/manifest.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["parts"][0]["name"])')
+          curl -fsS -o /dev/null -w "first piece: %{http_code}, %{size_download} bytes\n" "${url}core/$first"
+          curl -fsS -o /dev/null -w "page: %{http_code}\n" "$url"

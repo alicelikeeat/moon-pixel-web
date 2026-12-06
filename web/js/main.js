@@ -107,8 +107,8 @@ function hideHint() { clearTimeout(hintTimer); $('hint').classList.add('gone'); 
 
 // ---- the worker --------------------------------------------------------------------------------------------
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-const wasmUrl = new URL('../MoonPixelWeb.wasm', import.meta.url).href;
-worker.postMessage({ t: 'start', url: wasmUrl, seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
+const base = new URL('../', import.meta.url).href;
+worker.postMessage({ t: 'start', base, seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
 
 const chunks = new Map();     // "cx,cy" -> THREE.Group | 'pending'
 const people = new Map();     // id -> THREE.Mesh
@@ -211,7 +211,11 @@ function updatePeople(list) {
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.t === 'progress') {
-    $('status').textContent = m.stage === 'compile' ? `正在编译核心（${m.mb.toFixed(1)} MB）…` : '正在生成世界…';
+    $('status').textContent =
+      m.stage === 'download' ? `正在下载游戏核心 ${(m.done / 1048576).toFixed(0)} / ${(m.total / 1048576).toFixed(0)} MB` :
+      m.stage === 'cached' ? '从缓存读取游戏核心…' :
+      m.stage === 'compile' ? `正在编译核心（${m.mb.toFixed(0)} MB）…` : '正在生成世界…';
+    if (m.stage === 'download') $('substatus').textContent = '只有第一次需要下载，之后从浏览器缓存读取';
   } else if (m.t === 'ready') {
     const atlas = new THREE.DataTexture(m.atlas.data, m.atlas.w, m.atlas.h, THREE.RGBAFormat);
     atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.NearestFilter; atlas.generateMipmaps = false; atlas.needsUpdate = true;
