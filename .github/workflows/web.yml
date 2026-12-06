@@ -43,7 +43,7 @@ jobs:
         run: |
           sdk=$(swift sdk list | grep -E '_wasm$' | head -1)
           echo "SDK: $sdk"
-          swift build -c release --swift-sdk "$sdk" --product MoonPixelWeb 2>&1 | tee build.log
+          swift build -c release --swift-sdk "$sdk" --product MoonPixelWeb -Xswiftc -g 2>&1 | tee build.log
           test ${PIPESTATUS[0]} -eq 0
           out=$(find .build -name MoonPixelWeb.wasm -path '*release*' | head -1)
           ls -la "$out"
@@ -52,7 +52,7 @@ jobs:
       - name: Shrink
         run: |
           wasm-opt --version
-          if wasm-opt -Os --strip-debug --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
+          if wasm-opt -Os -g --strip-dwarf --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
                --enable-nontrapping-float-to-int --enable-reference-types --enable-multivalue \
                out/MoonPixelWeb.raw.wasm -o out/MoonPixelWeb.wasm; then echo optimised
           else echo "wasm-opt failed: shipping the module as built"; cp out/MoonPixelWeb.raw.wasm out/MoonPixelWeb.wasm; fi
@@ -87,7 +87,7 @@ jobs:
           touch site/.nojekyll
           du -sh site
       - name: Core from Node
-        run: node tools/smoke.mjs site/MoonPixelWeb.wasm
+        run: node --stack-trace-limit=60 tools/smoke.mjs site/MoonPixelWeb.wasm
       - name: Site in Chromium
         run: |
           npm i --no-save --silent playwright@1.49.1
