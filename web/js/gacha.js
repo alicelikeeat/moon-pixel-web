@@ -152,7 +152,7 @@ async function figure(key, dark = false, plain = false) {
   }
   figScene.add(m);
   const h = bb.max.y - bb.min.y;
-  figCam.position.set(0, bb.min.y + h * 0.55, h * 2.25);
+  figCam.position.set(0, bb.min.y + h * 0.55, h * (anime3d ? 1.75 : 2.25));
   figCam.lookAt(0, bb.min.y + h * 0.5, 0);
   const r = api.renderer();
   const prevTarget = r.getRenderTarget(), prevClear = r.getClearAlpha(), prevShadow = r.shadowMap.enabled;
