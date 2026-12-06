@@ -141,6 +141,7 @@ func read<T>(_ field: T) -> String {
         let working = a.task.map { $0.stage == 1 && ["chop", "mine", "build", "forage", "reap", "sow", "plant"].contains($0.act) } ?? false
         r.flags = (a.moving ? MP_MOVING : 0) | (a.sleeping ? MP_SLEEPING : 0) | (working ? MP_WORKING : 0) | (a.female ? MP_FEMALE : 0)
             | (st == "child" ? MP_CHILD : 0) | (st == "elder" ? MP_ELDER : 0)
+            | (s.legend(of: a).map { (Int32($0.rarity.rawValue) + 1) << 8 } ?? 0)      // web: a legend's rank + 1 in bits 8-10
         r.skin = hex(a.look.skin); r.hair = hex(st == "elder" && a.look.face.isEmpty ? "#e0e0e8" : a.look.hair)
         r.shirt = hex(a.look.shirt); r.pants = hex(a.look.pants); r.shoes = hex(a.look.shoes)
         r.style = Int32(a.look.style)

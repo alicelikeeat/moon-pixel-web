@@ -32,3 +32,68 @@ import MoonPixelCore
     guard !m.isEmpty else { return nil }
     return OpaquePointer(Unmanaged.passRetained(MeshHandle(m, colors: [])).toOpaque())
 }
+
+// MARK: legends and summons (Gacha.swift), as JSON for the page
+
+/// The last string handed out (kept until the next one, so the page can read it).
+nonisolated(unsafe) var lastString: UnsafeMutablePointer<CChar>?
+func hand(_ s: String) -> UnsafePointer<CChar> {
+    if let p = lastString { free(p) }
+    lastString = strdup(s)
+    return UnsafePointer(lastString!)
+}
+func json<T: Encodable>(_ v: T) -> String { (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null" }
+
+struct LegendOut: Encodable {
+    let key, zh, en, years, yearsEn, regionZh, regionEn, titleZh, titleEn, rarity, role, blurbZh, blurbEn, color: String
+    let rank: Int
+    init(_ l: Legend) {
+        key = l.key; zh = l.zh; en = l.en; years = l.years; yearsEn = l.yearsEn; regionZh = l.regionZh; regionEn = l.regionEn
+        titleZh = l.titleZh; titleEn = l.titleEn; rarity = l.rarity.label; role = l.role.rawValue; blurbZh = l.blurbZh; blurbEn = l.blurbEn
+        color = l.rarity.color; rank = l.rarity.rawValue
+    }
+}
+
+/// Every legend: [{key, zh, en, years, rarity ("PrimeGod"...), rank (0 SP ... 4 PrimeGod), role, blurbZh, ...}].
+@_cdecl("mp_legends") public func mp_legends() -> UnsafePointer<CChar> { hand(json(Legends.all.map(LegendOut.init))) }
+
+struct GachaOut: Encodable {
+    let crystals, cost, pulls, sinceUR, sinceGod, sincePrime: Int
+    let cards: [LegendCardOut]
+    let ore: [String: Int]
+    let rates: [String: Int]
+}
+struct LegendCardOut: Encodable { let key: String; let copies: Int; let alive: Bool; let agent: Int? }
+
+/// Crystals, guarantees, the cards owned, the ore carried and what it trades for.
+@_cdecl("mp_gacha_state") public func mp_gacha_state(_ p: OpaquePointer?) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("null") }
+    let g = s.gacha
+    let cards = g.cards.values.sorted { $0.key < $1.key }.map { c in
+        LegendCardOut(key: c.key, copies: c.copies, alive: c.agent.flatMap { s.agents[$0] }?.alive == true, agent: c.agent)
+    }
+    let ore = Dictionary(uniqueKeysWithValues: GachaState.oreRates.keys.map { ($0, Int((s.realm.player.goods?[$0] ?? 0).rounded(.down))) })
+    return hand(json(GachaOut(crystals: g.crystals, cost: GachaState.cost, pulls: g.pulls, sinceUR: g.sinceUR, sinceGod: g.sinceGod,
+                              sincePrime: g.sincePrime, cards: cards, ore: ore, rates: GachaState.oreRates)))
+}
+
+struct PullOut: Encodable { let key, rarity: String; let rank: Int; let new: Bool; let pity: String? }
+
+/// Summon `n` legends near (x, z) (tiles): a JSON list of what came, or null when crystals are short.
+@_cdecl("mp_gacha_summon") public func mp_gacha_summon(_ p: OpaquePointer?, _ n: Int32, _ x: Float, _ z: Float) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society, let got = s.gachaSummon(Int(n), near: Vec2(Double(x) * 16, Double(z) * 16)) else { return hand("null") }
+    return hand(json(got.map { PullOut(key: $0.key, rarity: $0.rarity.label, rank: $0.rarity.rawValue, new: $0.new, pity: $0.pity) }))
+}
+
+/// Trade carried ore ("moon_ore", "gold_ore") for crystals: returns the crystals gained.
+@_cdecl("mp_gacha_trade") public func mp_gacha_trade(_ p: OpaquePointer?, _ ore: UnsafePointer<CChar>?, _ count: Int32) -> Int32 {
+    guard let s = world(p)?.society, let ore = ore else { return 0 }
+    return Int32(s.gachaTrade(String(cString: ore), count: Int(count)))
+}
+
+/// Where a resident is now (tiles; NaN when gone), to fly the camera to a summoned legend.
+@_cdecl("mp_agent_xz") public func mp_agent_xz(_ p: OpaquePointer?, _ id: Int32, _ out: UnsafeMutablePointer<Float>?) {
+    guard let out = out else { return }
+    guard let a = world(p)?.society.agents[Int(id)], a.alive else { out[0] = .nan; out[1] = .nan; return }
+    out[0] = Float(a.pos.x / 16); out[1] = Float(a.pos.y / 16)
+}
