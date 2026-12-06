@@ -18,12 +18,34 @@ scene.background = sky;
 scene.fog = new THREE.Fog(sky, VIEW * 32 * 0.75, VIEW * 32 * 1.35);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000);
 
+// light: a sky-and-ground fill and a sun from the south-east that casts shadows round the focus. Three.js
+// divides diffuse light by pi, so intensities are given times pi: a top face in full sun comes out about as
+// bright as its colour, the side away from the sun and anything in shadow about 30% darker.
+const shadows = params.get('shadows') !== '0';
+renderer.shadowMap.enabled = shadows;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd8c8a8, 0.68 * Math.PI));
+const sun = new THREE.DirectionalLight(0xfff4e0, 0.42 * Math.PI);
+sun.castShadow = shadows;
+const SHADOW_SPAN = coarse ? 34 : 48;      // tiles each way from the focus
+sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+Object.assign(sun.shadow.camera, { left: -SHADOW_SPAN, right: SHADOW_SPAN, top: SHADOW_SPAN, bottom: -SHADOW_SPAN, near: 1, far: 260 });
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+const SUN_DIR = new THREE.Vector3(0.55, 1.1, 0.45).normalize();
+
 // Standing parts and people are coloured from the core's palette picture through their texture coordinates,
 // as on iOS. Front faces only: the anime look draws each solid twice, the second time as a dark shell turned
 // inside out (the outline), which must be seen from behind only.
-const solidMat = new THREE.MeshBasicMaterial({ side: THREE.FrontSide });
-const peopleMat = new THREE.MeshBasicMaterial({ side: THREE.FrontSide });
+const solidMat = new THREE.MeshLambertMaterial({ side: THREE.FrontSide });
+const peopleMat = new THREE.MeshLambertMaterial({ side: THREE.FrontSide });
 let spriteMat = null;
+
+// people: 'block' (iOS's plain 3D figures) or 'anime' (the rigged anime figures); remembered on this device
+let style = params.get('style') || (() => { try { return localStorage.getItem('moonpixel.style'); } catch { return null; } })() || 'block';
+if (style !== 'anime') style = 'block';
+const blockModels = new Map();   // model key -> shared BufferGeometry
 // the palette's v is counted from the bottom (RealityKit's way): rows turned over to match (?palflip=0: as is)
 const palFlip = params.get('palflip') !== '0';
 
@@ -113,7 +135,7 @@ function hideHint() { clearTimeout(hintTimer); $('hint').classList.add('gone'); 
 // ---- the worker --------------------------------------------------------------------------------------------
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const base = new URL('../', import.meta.url).href;
-worker.postMessage({ t: 'start', base, seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
+worker.postMessage({ t: 'start', base, style, seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
 
 const chunks = new Map();     // "cx,cy" -> THREE.Group | 'pending'
 const people = new Map();     // id -> THREE.Mesh
@@ -124,6 +146,7 @@ function geometry(m, opts) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
   if (opts.uv && m.uv) g.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
+  if (m.nor) g.setAttribute('normal', new THREE.BufferAttribute(m.nor, 3));
   if (opts.col && m.col) g.setAttribute('color', new THREE.BufferAttribute(m.col, 4, true));
   g.setIndex(new THREE.BufferAttribute(m.idx, 1));
   g.computeBoundingSphere();
@@ -138,10 +161,16 @@ function addChunk(msg) {
     const tex = new THREE.DataTexture(msg.tex.data, msg.tex.w, msg.tex.h, THREE.RGBAFormat);
     tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
     tex.needsUpdate = true;
-    group.add(new THREE.Mesh(geometry(msg.ground, { uv: true }), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })));
+    const ground = new THREE.Mesh(geometry(msg.ground, { uv: true }), new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
+    ground.receiveShadow = true;
+    group.add(ground);
   }
-  if (msg.solid) group.add(new THREE.Mesh(geometry(msg.solid, { uv: true }), solidMat));
-  if (msg.sprites && spriteMat) group.add(new THREE.Mesh(geometry(msg.sprites, { uv: true }), spriteMat));
+  if (msg.solid) {
+    const solid = new THREE.Mesh(geometry(msg.solid, { uv: true }), solidMat);
+    solid.castShadow = solid.receiveShadow = true;
+    group.add(solid);
+  }
+  if (msg.sprites && spriteMat) group.add(billboards(msg.sprites));
   // the core's chunk meshes are in world tiles; if a build hands them out chunk-local, move them into place
   const any = msg.ground || msg.solid;
   if (any) {
@@ -156,6 +185,78 @@ function addChunk(msg) {
   if (chunkMs.length > 20) chunkMs.shift();
 }
 
+// Plants, rocks and ore come from the core as two crossed upright pictures each (8 vertices). Drawn here as
+// one picture that always turns to face the camera (about the vertical), which reads well from above too.
+const billboardMat = () => new THREE.ShaderMaterial({
+  uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map: { value: null } }]),
+  fog: true, side: THREE.DoubleSide,
+  vertexShader: `
+    attribute vec2 corner; attribute vec2 size;
+    varying vec2 vUv;
+    #include <fog_pars_vertex>
+    void main() {
+      vUv = uv;
+      vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+      right = normalize(vec3(right.x, 0.0, right.z) + vec3(1e-5, 0.0, 0.0));
+      vec4 world = modelMatrix * vec4(position, 1.0);
+      world.xyz += right * corner.x * size.x + vec3(0.0, corner.y * size.y, 0.0);
+      vec4 mvPosition = viewMatrix * world;
+      gl_Position = projectionMatrix * mvPosition;
+      #include <fog_vertex>
+    }`,
+  fragmentShader: `
+    uniform sampler2D map;
+    varying vec2 vUv;
+    #include <fog_pars_fragment>
+    void main() {
+      vec4 c = texture2D(map, vUv);
+      if (c.a < 0.5) discard;
+      gl_FragColor = vec4(c.rgb, 1.0);
+      #include <fog_fragment>
+    }`,
+});
+function billboards(m) {
+  if (m.vc % 8 !== 0) return new THREE.Mesh(geometry(m, { uv: true }), spriteMat);   // not the usual shape: as given
+  const n = m.vc / 8;
+  const pos = new Float32Array(n * 12), uv = new Float32Array(n * 8), corner = new Float32Array(n * 8), size = new Float32Array(n * 8);
+  const idx = new Uint32Array(n * 6);
+  for (let o = 0; o < n; o++) {
+    const b = o * 8;
+    let cx = 0, cz = 0, y0 = Infinity, y1 = -Infinity, u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, w = 0;
+    for (let k = 0; k < 8; k++) { cx += m.pos[(b + k) * 3]; cz += m.pos[(b + k) * 3 + 2]; const y = m.pos[(b + k) * 3 + 1]; y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    cx /= 8; cz /= 8;
+    for (let k = 0; k < 4; k++) {
+      const u = m.uv[(b + k) * 2], v = m.uv[(b + k) * 2 + 1];
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+      w = Math.max(w, Math.hypot(m.pos[(b + k) * 3] - cx, m.pos[(b + k) * 3 + 2] - cz));
+    }
+    // which v is the top of the picture: the v of the first quad's highest vertex
+    let vTop = v0, best = -Infinity;
+    for (let k = 0; k < 4; k++) if (m.pos[(b + k) * 3 + 1] > best) { best = m.pos[(b + k) * 3 + 1]; vTop = m.uv[(b + k) * 2 + 1]; }
+    const vBottom = vTop === v0 ? v1 : v0;
+    const corners = [[-1, 0, u0, vBottom], [1, 0, u1, vBottom], [1, 1, u1, vTop], [-1, 1, u0, vTop]];
+    for (let k = 0; k < 4; k++) {
+      const q = o * 4 + k;
+      pos.set([cx, y0, cz], q * 3);
+      corner.set(corners[k].slice(0, 2), q * 2);
+      uv.set(corners[k].slice(2), q * 2);
+      size.set([w, y1 - y0], q * 2);
+    }
+    idx.set([o * 4, o * 4 + 1, o * 4 + 2, o * 4, o * 4 + 2, o * 4 + 3], o * 6);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('corner', new THREE.BufferAttribute(corner, 2));
+  g.setAttribute('size', new THREE.BufferAttribute(size, 2));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeBoundingSphere();
+  g.boundingSphere.radius += 3;      // the pictures stand up and turn: room for them
+  const mesh = new THREE.Mesh(g, spriteBillboardMat);
+  return mesh;
+}
+let spriteBillboardMat = null;
+
 function stream() {
   const cx = Math.floor(cam.x / 32), cy = Math.floor(cam.z / 32);
   for (const [key, g] of chunks) {
@@ -164,7 +265,7 @@ function stream() {
       if (g === 'pending') worker.postMessage({ t: 'drop', cx: x, cy: y });
       else {
         scene.remove(g);
-        g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material !== spriteMat) { o.material.map.dispose(); o.material.dispose(); } });
+        g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material !== spriteMat && o.material !== solidMat) { o.material.map.dispose(); o.material.dispose(); } });
       }
       chunks.delete(key);
     }
@@ -187,30 +288,55 @@ function followNext() {
   hideHint();
 }
 window.__moonpixelFollow = followNext;
+window.__moonpixelSample = () => [...people].map(([id, m]) => [id, m.position.x, m.position.z]);
+window.__moonpixelStyle = setStyleSoon;
+function setStyleSoon(s) { setStyle(s); }
 $('follow').addEventListener('click', followNext);
 addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'f') followNext(); });
 
-function updatePeople(list) {
+function dropPerson(id) {
+  const m = people.get(id);
+  if (!m) return;
+  scene.remove(m);
+  if (!m.userData.shared) m.geometry.dispose();
+  people.delete(id);
+  if (follow === id) follow = null;
+}
+function updatePeople(frame) {
+  if (frame.style !== style) return;              // a frame made before the switch
+  if (frame.reset) { for (const id of [...people.keys()]) dropPerson(id); for (const g of blockModels.values()) g.dispose(); blockModels.clear(); }
+  for (const { key, mesh } of frame.models) blockModels.set(key, geometry(mesh, { uv: true }));
+  const list = frame.people;
   const seen = new Set();
   for (const p of list) {
     seen.add(p.id);
     let mesh = people.get(p.id);
-    if (p.mesh) {
+    if (p.model) {
+      const g = blockModels.get(p.model);
+      if (g) {
+        if (!mesh) { mesh = new THREE.Mesh(g, peopleMat); mesh.castShadow = true; mesh.userData.shared = true; people.set(p.id, mesh); scene.add(mesh); }
+        else if (mesh.geometry !== g) mesh.geometry = g;
+      }
+    } else if (p.mesh) {
       if (p.mesh.fresh || !mesh) {
         if (!p.mesh.idx) continue;            // a re-pose for a model this page no longer has: wait for a fresh one
         const g = geometry(p.mesh, { uv: true });
         if (mesh) { mesh.geometry.dispose(); mesh.geometry = g; }
-        else { mesh = new THREE.Mesh(g, peopleMat); people.set(p.id, mesh); scene.add(mesh); }
+        else { mesh = new THREE.Mesh(g, peopleMat); mesh.castShadow = true; people.set(p.id, mesh); scene.add(mesh); }
       } else if (mesh) {
         const attr = mesh.geometry.getAttribute('position');
-        if (attr.array.length === p.mesh.pos.length) { attr.array.set(p.mesh.pos); attr.needsUpdate = true; }
+        if (attr.array.length === p.mesh.pos.length) {
+          attr.array.set(p.mesh.pos); attr.needsUpdate = true;
+          const nor = mesh.geometry.getAttribute('normal');
+          if (nor && p.mesh.nor && nor.array.length === p.mesh.nor.length) { nor.array.set(p.mesh.nor); nor.needsUpdate = true; }
+        }
       }
     }
     if (!mesh) continue;
     mesh.position.set(p.x, p.y, p.z);
     mesh.rotation.set(0, p.heading, p.sleeping ? Math.PI / 2 : 0, 'YXZ');
   }
-  for (const [id, m] of people) if (!seen.has(id)) { scene.remove(m); m.geometry.dispose(); people.delete(id); if (follow === id) follow = null; }
+  for (const id of [...people.keys()]) if (!seen.has(id)) dropPerson(id);
 }
 
 worker.onmessage = (e) => {
@@ -225,6 +351,8 @@ worker.onmessage = (e) => {
     const atlas = new THREE.DataTexture(m.atlas.data, m.atlas.w, m.atlas.h, THREE.RGBAFormat);
     atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.NearestFilter; atlas.generateMipmaps = false; atlas.needsUpdate = true;
     spriteMat = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
+    spriteBillboardMat = billboardMat();
+    spriteBillboardMat.uniforms.map.value = atlas;
     const pal = m.palette, row = pal.w * 4, px = new Uint8Array(pal.data.length);
     for (let y = 0; y < pal.h; y++) px.set(pal.data.subarray((palFlip ? pal.h - 1 - y : y) * row, (palFlip ? pal.h - y : y + 1) * row), y * row);
     const palTex = new THREE.DataTexture(px, pal.w, pal.h, THREE.RGBAFormat);
@@ -246,7 +374,7 @@ worker.onmessage = (e) => {
       worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 });
     }
     if (m.simMs !== undefined) perf.simMs = m.simMs;
-    updatePeople(m.people);
+    updatePeople(m);
     $('pop').textContent = `人口 ${m.population}`;
     $('clock').textContent = clock(m.time);
     if (!$('loading').classList.contains('done') && chunks.size && [...chunks.values()].some((g) => g !== 'pending')) {
@@ -269,6 +397,18 @@ function clock(t) {
   const s = Math.floor(t), h = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60;
   return (h ? h + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0');
 }
+
+function setStyle(next) {
+  style = next;
+  try { localStorage.setItem('moonpixel.style', style); } catch { /* private mode */ }
+  $('style').textContent = style === 'block' ? '方块' : '动漫';
+  for (const id of [...people.keys()]) dropPerson(id);
+  for (const g of blockModels.values()) g.dispose();
+  blockModels.clear();
+  worker.postMessage({ t: 'style', style });
+}
+$('style').textContent = style === 'block' ? '方块' : '动漫';
+$('style').addEventListener('click', () => setStyle(style === 'block' ? 'anime' : 'block'));
 
 for (const b of document.querySelectorAll('[data-speed]')) {
   b.addEventListener('click', () => {
@@ -296,6 +436,8 @@ function frame(now) {
   if (mx || mz) pan(mx * dt * cam.dist * 0.9, mz * dt * cam.dist * 0.9);
   if (lastFrame) cam.y += (lastFrame.focusY - cam.y) * Math.min(1, dt * 4);
   placeCamera();
+  sun.target.position.set(cam.x, cam.y, cam.z);
+  sun.position.set(cam.x + SUN_DIR.x * 120, cam.y + SUN_DIR.y * 120, cam.z + SUN_DIR.z * 120);
   if (ready && cam.placed) {
     stream();
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }

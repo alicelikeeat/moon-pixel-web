@@ -81,6 +81,7 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
   .tag { display: none; }
   .stats { font-size: 12px; gap: 6px; }
   #clock { display: none; }
+  .title { display: none; }
   .title { font-size: 15px; }
   .chip { padding: 7px 10px; }
   .speeds button { padding: 7px 7px; min-width: 30px; }

@@ -9,6 +9,8 @@ const MP_MOVING = 1, MP_SLEEPING = 2, MP_WORKING = 4;
 
 let X, mem, world = 0;
 let speed = 1, paused = false;
+let style = 'block';          // 'block': iOS's plain 3D figures (shared models, four frames); 'anime': rigged anime figures
+const sentModels = new Set(); // block models the page already has, by key
 let focus = { x: 0, z: 0, half: 112 };
 const queue = [];             // chunk requests
 const posedAt = new Map();    // person id -> real time last posed
@@ -33,6 +35,7 @@ function takeMesh(m, want) {
   X.mp_mesh_copy(m, pos, nor, uv, idx);
   const out = { vc, ic, pos: f32(pos, vc * 3).slice() };
   if (want.uv) out.uv = f32(uv, vc * 2).slice();
+  if (want.nor) out.nor = f32(nor, vc * 3).slice();
   if (want.idx) out.idx = u32(idx, ic).slice();
   if (want.col) { const c = X.mp_alloc(vc * 4); X.mp_mesh_colors(m, c); out.col = u8(c, vc * 4).slice(); X.mp_dealloc(c); }
   for (const p of [pos, nor, uv, idx]) X.mp_dealloc(p);
@@ -51,8 +54,8 @@ function picture(fn) {
 
 function chunk(cx, cy) {
   const t0 = performance.now();
-  const ground = takeMesh(X.mp_chunk_mesh(world, cx, cy, 0), { uv: true, idx: true });
-  const solid = takeMesh(X.mp_chunk_mesh(world, cx, cy, 1), { uv: true, idx: true });
+  const ground = takeMesh(X.mp_chunk_mesh(world, cx, cy, 0), { uv: true, idx: true, nor: true });
+  const solid = takeMesh(X.mp_chunk_mesh(world, cx, cy, 1), { uv: true, idx: true, nor: true });
   const sprites = takeMesh(X.mp_chunk_mesh(world, cx, cy, 2), { uv: true, idx: true });
   let tex = null;
   if (ground) {
@@ -64,7 +67,7 @@ function chunk(cx, cy) {
   }
   const msg = { t: 'chunk', cx, cy, ground, solid, sprites, tex, ms: performance.now() - t0 };
   const transfer = [];
-  for (const m of [ground, solid, sprites]) if (m) for (const k of ['pos', 'uv', 'idx', 'col']) if (m[k]) transfer.push(m[k].buffer);
+  for (const m of [ground, solid, sprites]) if (m) for (const k of ['pos', 'nor', 'uv', 'idx', 'col']) if (m[k]) transfer.push(m[k].buffer);
   if (tex) transfer.push(tex.data.buffer);
   postMessage(msg, transfer);
 }
@@ -127,43 +130,61 @@ async function fetchRetry(url, as) {
 }
 
 let peopleBuf = 0;
+const MP_FEMALE = 8, MP_CHILD = 16;
 function people(now) {
   const n = X.mp_people_near(world, focus.x, focus.z, focus.half, focus.half, peopleBuf, MAX_PEOPLE);
   const simTime = X.mp_world_time(world);
-  const list = [], transfer = [], seen = new Set();
+  const list = [], transfer = [], models = [], seen = new Set();
+  let reset = false;
+  if (style === 'block' && sentModels.size > 2500) { sentModels.clear(); reset = true; }
   for (let i = 0; i < n; i++) {
     const p = peopleBuf + i * PERSON;
-    const d = new DataView(mem.buffer, p, PERSON);
+    let d = new DataView(mem.buffer, p, PERSON);
     const id = d.getInt32(0, true), x = d.getFloat32(4, true), z = d.getFloat32(8, true);
     const fx = d.getFloat32(12, true), fz = d.getFloat32(16, true), flags = d.getInt32(20, true);
     seen.add(id);
-    const near = Math.hypot(x - focus.x, z - focus.z) < NEAR;
     const rec = { id, x, y: X.mp_ground_y(world, x, z), z, heading: Math.atan2(fx, fz), sleeping: !!(flags & MP_SLEEPING) };
-    const every = near ? 1 / 12 : 0.25;
-    if (!posedAt.has(id) || now - posedAt.get(id) >= every * 1000) {
-      const clip = flags & MP_MOVING ? clips.walk : (flags & MP_WORKING ? clips.work : clips.idle);
-      const m = X.mp_person_mesh(p, clip, simTime + (id % 97) * 0.37, near ? 0 : 1);
-      // vertex count and triangles change only when the model does (near/far, a new look): send them then
-      const counts = X.mp_alloc(8);
-      if (m) X.mp_mesh_counts(m, counts, counts + 4);
-      const [vc, ic] = m ? new Int32Array(mem.buffer, counts, 2) : [0, 0];
-      X.mp_dealloc(counts);
-      const key = vc + '/' + ic;
-      const fresh = shape.get(id) !== key;
-      const mesh = takeMesh(m, { uv: fresh, idx: fresh });
-      if (mesh) {
-        mesh.fresh = fresh;
-        rec.mesh = mesh;
-        transfer.push(mesh.pos.buffer);
-        if (fresh) transfer.push(mesh.idx.buffer, mesh.uv.buffer);
-        shape.set(id, key);
+    if (style === 'block') {
+      // the frame from the game clock: two steps a walk cycle, a swing while working
+      const phase = Math.floor(simTime * 4 + (id % 7) * 0.5);
+      const frame = flags & MP_MOVING ? 1 + (phase & 1) : (flags & MP_WORKING ? ((phase >> 1) & 1 ? 3 : 0) : 0);
+      d = new DataView(mem.buffer, p, PERSON);
+      let key = (flags & (MP_FEMALE | MP_CHILD)) + ':' + frame + ':';
+      for (let b = 24; b < PERSON; b += 4) key += d.getUint32(b, true).toString(36) + '.';
+      rec.model = key;
+      if (!sentModels.has(key)) {
+        const mesh = takeMesh(X.mp_person_block_mesh(p, frame), { uv: true, idx: true, nor: true });
+        sentModels.add(key);
+        if (mesh) { models.push({ key, mesh }); transfer.push(mesh.pos.buffer, mesh.uv.buffer, mesh.idx.buffer, mesh.nor.buffer); }
       }
-      posedAt.set(id, now);
+    } else {
+      const near = Math.hypot(x - focus.x, z - focus.z) < NEAR;
+      const every = near ? 1 / 12 : 0.25;
+      if (!posedAt.has(id) || now - posedAt.get(id) >= every * 1000) {
+        const clip = flags & MP_MOVING ? clips.walk : (flags & MP_WORKING ? clips.work : clips.idle);
+        const m = X.mp_person_mesh(p, clip, simTime + (id % 97) * 0.37, near ? 0 : 1);
+        // vertex count and triangles change only when the model does (near/far, a new look): send them then
+        const counts = X.mp_alloc(8);
+        if (m) X.mp_mesh_counts(m, counts, counts + 4);
+        const [vc, ic] = m ? new Int32Array(mem.buffer, counts, 2) : [0, 0];
+        X.mp_dealloc(counts);
+        const key = vc + '/' + ic;
+        const fresh = shape.get(id) !== key;
+        const mesh = takeMesh(m, { uv: fresh, idx: fresh, nor: true });
+        if (mesh) {
+          mesh.fresh = fresh;
+          rec.mesh = mesh;
+          transfer.push(mesh.pos.buffer, mesh.nor.buffer);
+          if (fresh) transfer.push(mesh.idx.buffer, mesh.uv.buffer);
+          shape.set(id, key);
+        }
+        posedAt.set(id, now);
+      }
     }
     list.push(rec);
   }
   for (const id of [...shape.keys()]) if (!seen.has(id)) { shape.delete(id); posedAt.delete(id); }
-  return { list, transfer };
+  return { list, transfer, models, reset };
 }
 
 let last = performance.now(), simMs = 0, frames = 0, statsAt = performance.now();
@@ -181,8 +202,8 @@ function loop() {
     const c = queue.shift();
     chunk(c.cx, c.cy);
   }
-  const { list, transfer } = people(now);
-  const msg = { t: 'frame', people: list, time: X.mp_world_time(world), population: X.mp_world_population(world), focusY: X.mp_ground_y(world, focus.x, focus.z) };
+  const { list, transfer, models, reset } = people(now);
+  const msg = { t: 'frame', style, people: list, models, reset, time: X.mp_world_time(world), population: X.mp_world_population(world), focusY: X.mp_ground_y(world, focus.x, focus.z) };
   if (now - statsAt > 1000) { msg.simMs = simMs / frames; simMs = 0; frames = 0; statsAt = now; }
   postMessage(msg, transfer);
   setTimeout(loop, 33);
@@ -208,6 +229,7 @@ onmessage = async (e) => {
       postMessage({ t: 'progress', stage: 'world' });
       const t1 = performance.now();
       world = X.mp_world_create(BigInt(m.seed), m.villages, m.per);
+      style = m.style || style;
       const atlas = picture((p, n) => X.mp_atlas_rgba(p, n));
       const palette = picture((p, n) => X.mp_palette_rgba(p, n));
       postMessage({ t: 'ready', version: readCstr(X.mp_version()), loadMs: t1 - t0, worldMs: performance.now() - t1, atlas, palette }, [atlas.data.buffer, palette.data.buffer]);
@@ -223,6 +245,8 @@ onmessage = async (e) => {
   } else if (m.t === 'drop') {
     const i = queue.findIndex((c) => c.cx === m.cx && c.cy === m.cy);
     if (i >= 0) queue.splice(i, 1);
+  } else if (m.t === 'style') {
+    style = m.style; sentModels.clear(); shape.clear(); posedAt.clear();
   } else if (m.t === 'speed') {
     speed = m.speed; paused = m.speed === 0;
   }

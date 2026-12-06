@@ -46,6 +46,18 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   await page.evaluate(() => window.__moonpixelFollow && window.__moonpixelFollow());
   await page.waitForTimeout(4000);
   await page.screenshot({ path: `${out}/${name}-4-follow.png` });
+  // do people move on the page? positions now and 6 s later (at 4x)
+  await page.click('[data-speed="4"]').catch(() => {});
+  const a = new Map(await page.evaluate(() => window.__moonpixelSample()).then((l) => l.map(([id, x, z]) => [id, [x, z]])));
+  await page.waitForTimeout(6000);
+  const b = await page.evaluate(() => window.__moonpixelSample());
+  let moved = 0;
+  for (const [id, x, z] of b) { const q = a.get(id); if (q && Math.hypot(q[0] - x, q[1] - z) > 0.05) moved++; }
+  logs.push(`[moved] ${moved} of ${b.length} people moved in 6 s at 4x`);
+  // the other style
+  await page.evaluate(() => window.__moonpixelStyle('anime'));
+  await page.waitForTimeout(5000);
+  await page.screenshot({ path: `${out}/${name}-5-anime.png` });
   const perf = await page.evaluate(() => window.__moonpixelPerf);
   report.push({ name, readyS, error: err ?? null, perf, logs: logs.slice(0, 40) });
   if (err) failed = true;
