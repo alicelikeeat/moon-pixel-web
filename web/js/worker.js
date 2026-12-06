@@ -181,6 +181,16 @@ function gacha(m) {
     gachaTransfer.push(d.pixels.buffer);
     return d;
   }
+  if (m.op === 'save') {
+    const lp = X.mp_alloc(4);
+    const p = X.mp_save(world, lp);
+    const n = new Int32Array(mem.buffer, lp, 1)[0];
+    X.mp_dealloc(lp);
+    if (!p) return null;
+    const data = u8(p, n).slice();
+    gachaTransfer.push(data.buffer);
+    return { data, time: X.mp_world_time(world), population: X.mp_world_population(world) };
+  }
   if (m.op === 'where') {
     const o = X.mp_alloc(8); X.mp_agent_xz(world, m.agent, o); const [x, z] = new Float32Array(mem.buffer, o, 2); X.mp_dealloc(o);
     return Number.isNaN(x) ? null : { x, z, y: X.mp_ground_y(world, x, z) };
@@ -316,10 +326,19 @@ onmessage = async (e) => {
       if (size !== PERSON) throw new Error(`MPPerson 是 ${size} 字节，不是 ${PERSON}`);
       postMessage({ t: 'progress', stage: 'world' });
       const t1 = performance.now();
-      world = X.mp_world_create(BigInt(m.seed), m.villages, m.per);
+      if (m.save) {
+        // a saved world (the page unpacked it from IndexedDB)
+        postMessage({ t: 'progress', stage: 'restore' });
+        const b = new Uint8Array(m.save), p = X.mp_alloc(b.length);
+        u8(p, b.length).set(b);
+        world = X.mp_world_load(p, b.length);
+        X.mp_dealloc(p);
+        if (!world) postMessage({ t: 'saveBroken' });
+      }
+      if (!world) world = X.mp_world_create(BigInt(m.seed), m.villages, m.per);
       style = m.style || style;
       // ?warm=N: run the world N game seconds before showing it (towns already built up)
-      for (let t = 0; t < (m.warm || 0); t += 5) { X.mp_world_tick(world, 5); if (t % 300 === 0) postMessage({ t: 'progress', stage: 'warm', done: t, total: m.warm }); }
+      for (let t = 0; t < (m.save ? 0 : (m.warm || 0)); t += 5) { X.mp_world_tick(world, 5); if (t % 300 === 0) postMessage({ t: 'progress', stage: 'warm', done: t, total: m.warm }); }
       const atlas = picture((p, n) => X.mp_atlas_rgba(p, n));
       const palette = picture((p, n) => X.mp_palette_rgba(p, n));
       postMessage({ t: 'ready', version: readCstr(X.mp_version()), loadMs: t1 - t0, worldMs: performance.now() - t1, atlas, palette }, [atlas.data.buffer, palette.data.buffer]);

@@ -3,6 +3,7 @@ import * as THREE from './vendor/three.module.min.js';
 import { initGacha, openGacha } from './gacha.js';
 import { Crowd } from './vrm.js';
 import { initPanels, openCity } from './panels.js';
+import { readSave, writeSave, saveInfo, clearSave } from './saves.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 7) || 7;
@@ -175,7 +176,13 @@ const base = new URL('../', import.meta.url).href;
 const crowd = new Crowd(scene, base, { renderer, max: Number(params.get('vrmmax') || (coarse ? 10 : 24)), range: coarse ? 20 : 30 });
 crowd.enabled = style === 'vrm';
 crowd.scale = peopleScale;
-worker.postMessage({ t: 'start', base, warm: Number(params.get('warm') || 0), style: workerStyle(), seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
+// the autosaved world, if there is one (?new starts a fresh world and leaves the save alone until it is replaced)
+(async () => {
+  const sv = params.has('new') || params.has('shot') ? null : await readSave();
+  if (sv && sv.cam) { Object.assign(cam, sv.cam); cam.placed = true; }
+  if (sv) $('status').textContent = '正在读取存档…';
+  worker.postMessage({ t: 'start', base, save: sv ? sv.data : null, warm: Number(params.get('warm') || 0), style: workerStyle(), seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) }, sv ? [sv.data] : []);
+})();
 
 const chunks = new Map();     // "cx,cy" -> THREE.Group | 'pending'
 const people = new Map();     // id -> THREE.Mesh
@@ -401,6 +408,7 @@ let palTex = null, speedBefore = 1, curSpeed = 1;
 
 worker.onmessage = (e) => {
   const m = e.data;
+  if (m.t === 'saveBroken') { console.warn('the save could not be read: a new world'); toastSave('存档读不出来，已开新世界（旧存档在下次存档前仍保留）'); return; }
   if (m.t === 'gacha') { const r = rpcWait.get(m.id); rpcWait.delete(m.id); if (r) r(m.data); return; }
   if (m.t === 'progress') {
     $('status').textContent =
@@ -622,6 +630,37 @@ async function directorTick(now, dt) {
   cam.yaw += dirOrbit * dt;
 }
 function handsOn() { if (director) { dirHandsOff = performance.now() + 30000; dirTarget = null; } }
+
+// ---- autosave: every two minutes, and whenever the page is hidden -------------------------------------------
+let saving = false, lastSaveAt = 0;
+function toastSave(text) { const c = $('caption'); c.textContent = text; c.classList.remove('show'); void c.offsetWidth; c.classList.add('show'); }
+function fmtTime(t) { const d = new Date(t); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
+async function autosave(manual = false) {
+  if (saving || !ready || params.has('shot')) return;
+  saving = true;
+  try {
+    const r = await request('save');
+    if (!r) throw new Error('core');
+    const rec = await writeSave(r.data, { time: r.time, population: r.population, cam: { x: cam.x, z: cam.z, dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch } });
+    lastSaveAt = rec.at;
+    $('savestat').textContent = `已自动存档 ${fmtTime(rec.at)} · ${(rec.size / 1048576).toFixed(1)} MB`;
+    if (manual) toastSave('已存档');
+  } catch (e) {
+    console.warn('save failed', e);
+    $('savestat').textContent = '存档失败（浏览器空间不足或无痕模式）';
+    if (manual) toastSave('存档失败');
+  } finally { saving = false; }
+}
+setInterval(() => { if (document.visibilityState === 'visible') autosave(); }, 120000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(); });
+addEventListener('pagehide', () => autosave());
+saveInfo().then((i) => { if (i) $('savestat').textContent = `上次存档 ${new Date(i.at).toLocaleString()}`; });
+$('savenow').addEventListener('click', () => autosave(true));
+$('newworld').addEventListener('click', async () => {
+  if (!confirm('开一个新世界？当前的存档会被删除。')) return;
+  await clearSave();
+  location.href = location.pathname + '?new';
+});
 
 function clock(t) {
   const s = Math.floor(t), h = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60;

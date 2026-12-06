@@ -122,3 +122,6 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
   opacity: 0; pointer-events: none; transition: opacity 0.5s, transform 0.5s; }
 .caption.show { opacity: 1; transform: translate(-50%, 0); animation: fadeout 8s forwards; }
 @keyframes fadeout { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+.settings-save { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(0,0,0,0.08); font-size: 12.5px; color: var(--ink-soft); }
+.settings-row { display: flex; gap: 8px; margin-top: 8px; }

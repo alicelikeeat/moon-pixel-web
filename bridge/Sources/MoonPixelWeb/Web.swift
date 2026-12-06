@@ -335,3 +335,42 @@ struct MapOut: Encodable {
     if let out = out, Int(cap) >= mapPicture.count { mapPicture.withUnsafeBufferPointer { out.update(from: $0.baseAddress!, count: mapPicture.count) } }
     return Int32(mapPicture.count)
 }
+
+// MARK: saving in the browser: the whole world as one JSON (the page packs it and keeps it in IndexedDB)
+
+struct WebSave: Codable {
+    var format = 1
+    var seed: Int
+    var world: OpenWorld.Snapshot
+    var society: Society.Snapshot
+    /// Every chunk that differs from what the generator makes (Chunk.encoded()).
+    var chunks: [Data]
+}
+
+/// The world as one save (JSON, NUL-terminated); its byte length (without the NUL) in `len`.
+@_cdecl("mp_save") public func mp_save(_ p: OpaquePointer?, _ len: UnsafeMutablePointer<Int32>?) -> UnsafePointer<CChar>? {
+    guard let s = world(p)?.society else { return nil }
+    let w = s.world
+    let save = WebSave(seed: w.seed, world: w.snapshot(), society: s.snapshot(), chunks: w.changedChunks())
+    guard let data = try? JSONEncoder().encode(save) else { return nil }
+    len?.pointee = Int32(data.count)
+    if let p = lastString { free(p) }
+    let buf = malloc(data.count + 1)!.assumingMemoryBound(to: CChar.self)
+    data.withUnsafeBytes { buf.update(from: $0.bindMemory(to: CChar.self).baseAddress!, count: data.count) }
+    buf[data.count] = 0
+    lastString = buf
+    return UnsafePointer(buf)
+}
+
+/// A world from a save made by mp_save (`len` bytes at `bytes`); nil when it cannot be read.
+@_cdecl("mp_world_load") public func mp_world_load(_ bytes: UnsafePointer<UInt8>?, _ len: Int32) -> OpaquePointer? {
+    guard let bytes = bytes, len > 0,
+          let save = try? JSONDecoder().decode(WebSave.self, from: Data(bytes: bytes, count: Int(len))), save.format <= 1 else { return nil }
+    let w = OpenWorld(seed: save.seed, budget: MemoryBudget(overrideMB: 512))
+    w.restore(save.world)
+    w.adoptChunks(save.chunks)
+    let s = Society(world: w, seed: save.seed)
+    s.zh = true
+    s.restore(save.society)
+    return OpaquePointer(Unmanaged.passRetained(WorldHandle(s)).toOpaque())
+}
