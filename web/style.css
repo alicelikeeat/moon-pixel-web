@@ -9,7 +9,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #a9d4f5; overscroll-behavior: none; }
-canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
 /* glass: a light take on iOS Liquid Glass (frosted, a bright rim, a soft shadow) */
 .glass {
@@ -84,4 +84,17 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   .title { font-size: 15px; }
   .chip { padding: 7px 10px; }
   .speeds button { padding: 7px 7px; min-width: 30px; }
+}
+
+/* landscape on a phone: little height, the notch at a side */
+@media (orientation: landscape) and (max-height: 500px) {
+  .bar { top: calc(env(safe-area-inset-top, 0px) + 6px); padding: 4px 5px 4px 14px; gap: 10px; }
+  .speeds button { padding: 6px 9px; }
+  .chip { padding: 6px 11px; }
+  .stick { width: 96px; height: 96px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+           left: calc(env(safe-area-inset-left, 0px) + 18px); }
+  .knob { width: 40px; height: 40px; margin: -20px 0 0 -20px; }
+  .hint { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
+  .card { padding: 18px 24px 16px; }
+  .moon { width: 40px; height: 40px; margin-bottom: 8px; }
 }

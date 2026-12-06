@@ -28,12 +28,17 @@ let spriteMat = null;
 const palFlip = params.get('palflip') !== '0';
 
 function resize() {
-  const w = innerWidth, h = innerHeight;
+  // the visual viewport is what is really on screen (iOS Safari changes it when turned and as its bars move)
+  const vv = window.visualViewport;
+  const w = Math.round(vv ? vv.width : innerWidth), h = Math.round(vv ? vv.height : innerHeight);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
+if (window.visualViewport) visualViewport.addEventListener('resize', resize);
+// turning the phone: sizes settle a moment after the event on iOS, so look again shortly after
+addEventListener('orientationchange', () => { resize(); setTimeout(resize, 250); setTimeout(resize, 700); });
 resize();
 
 // ---- camera: orbit round a point on the ground -------------------------------------------------------------
@@ -62,7 +67,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
   p.x = e.clientX; p.y = e.clientY;
-  const k = cam.dist / innerHeight * 1.6;
+  const k = cam.dist / Math.min(innerWidth, innerHeight) * 1.6;
   if (pointers.size === 1) {
     if (p.button === 2 || p.shift) pan(-dx * k, -dy * k);
     else { cam.yaw -= dx * 0.006; cam.pitch += dy * 0.005; }

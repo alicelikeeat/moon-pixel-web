@@ -21,8 +21,8 @@ const server = createServer(async (req, res) => {
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const report = [];
 let failed = false;
-for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot'], ['phone', { width: 390, height: 844 }, '?perf&shot'], ['desktop-palflip0', { width: 1280, height: 800 }, '?perf&shot&palflip=0']]) {
-  const page = await browser.newPage({ viewport, deviceScaleFactor: 1, hasTouch: name === 'phone', isMobile: name === 'phone' });
+for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot'], ['phone', { width: 390, height: 844 }, '?perf&shot'], ['phone-landscape', { width: 844, height: 390 }, '?perf&shot']]) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1, hasTouch: name.startsWith('phone'), isMobile: name.startsWith('phone') });
   const logs = [];
   page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
   page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
