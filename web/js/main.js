@@ -18,11 +18,14 @@ scene.background = sky;
 scene.fog = new THREE.Fog(sky, VIEW * 32 * 0.75, VIEW * 32 * 1.35);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000);
 
-// front faces only: the core's anime look draws each solid twice, the second time as a dark shell turned
-// inside out (the outline), which must be seen from behind only
-const solidMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.FrontSide });
-const peopleMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.FrontSide });
+// Standing parts and people are coloured from the core's palette picture through their texture coordinates,
+// as on iOS. Front faces only: the anime look draws each solid twice, the second time as a dark shell turned
+// inside out (the outline), which must be seen from behind only.
+const solidMat = new THREE.MeshBasicMaterial({ side: THREE.FrontSide });
+const peopleMat = new THREE.MeshBasicMaterial({ side: THREE.FrontSide });
 let spriteMat = null;
+// the palette's v is counted from the bottom (RealityKit's way): rows turned over to match (?palflip=0: as is)
+const palFlip = params.get('palflip') !== '0';
 
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -132,7 +135,7 @@ function addChunk(msg) {
     tex.needsUpdate = true;
     group.add(new THREE.Mesh(geometry(msg.ground, { uv: true }), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })));
   }
-  if (msg.solid) group.add(new THREE.Mesh(geometry(msg.solid, { col: true }), solidMat));
+  if (msg.solid) group.add(new THREE.Mesh(geometry(msg.solid, { uv: true }), solidMat));
   if (msg.sprites && spriteMat) group.add(new THREE.Mesh(geometry(msg.sprites, { uv: true }), spriteMat));
   // the core's chunk meshes are in world tiles; if a build hands them out chunk-local, move them into place
   const any = msg.ground || msg.solid;
@@ -175,7 +178,7 @@ function updatePeople(list) {
     if (p.mesh) {
       if (p.mesh.fresh || !mesh) {
         if (!p.mesh.idx) continue;            // a re-pose for a model this page no longer has: wait for a fresh one
-        const g = geometry(p.mesh, { col: true });
+        const g = geometry(p.mesh, { uv: true });
         if (mesh) { mesh.geometry.dispose(); mesh.geometry = g; }
         else { mesh = new THREE.Mesh(g, peopleMat); people.set(p.id, mesh); scene.add(mesh); }
       } else if (mesh) {
@@ -198,6 +201,11 @@ worker.onmessage = (e) => {
     const atlas = new THREE.DataTexture(m.atlas.data, m.atlas.w, m.atlas.h, THREE.RGBAFormat);
     atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.NearestFilter; atlas.generateMipmaps = false; atlas.needsUpdate = true;
     spriteMat = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
+    const pal = m.palette, row = pal.w * 4, px = new Uint8Array(pal.data.length);
+    for (let y = 0; y < pal.h; y++) px.set(pal.data.subarray((palFlip ? pal.h - 1 - y : y) * row, (palFlip ? pal.h - y : y + 1) * row), y * row);
+    const palTex = new THREE.DataTexture(px, pal.w, pal.h, THREE.RGBAFormat);
+    palTex.magFilter = THREE.NearestFilter; palTex.minFilter = THREE.NearestFilter; palTex.generateMipmaps = false; palTex.needsUpdate = true;
+    solidMat.map = palTex; peopleMat.map = palTex; solidMat.needsUpdate = peopleMat.needsUpdate = true;
     console.log(`MoonPixel core ${m.version}: loaded in ${m.loadMs.toFixed(0)} ms, world made in ${m.worldMs.toFixed(0)} ms`);
     perf.version = m.version; perf.loadMs = m.loadMs; perf.worldMs = m.worldMs;
     ready = true;

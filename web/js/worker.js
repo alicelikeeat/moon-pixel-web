@@ -51,8 +51,8 @@ function picture(fn) {
 
 function chunk(cx, cy) {
   const t0 = performance.now();
-  const ground = takeMesh(X.mp_chunk_mesh(world, cx, cy, 0), { uv: true, idx: true, col: true });
-  const solid = takeMesh(X.mp_chunk_mesh(world, cx, cy, 1), { idx: true, col: true });
+  const ground = takeMesh(X.mp_chunk_mesh(world, cx, cy, 0), { uv: true, idx: true });
+  const solid = takeMesh(X.mp_chunk_mesh(world, cx, cy, 1), { uv: true, idx: true });
   const sprites = takeMesh(X.mp_chunk_mesh(world, cx, cy, 2), { uv: true, idx: true });
   let tex = null;
   if (ground) {
@@ -93,12 +93,12 @@ function people(now) {
       X.mp_dealloc(counts);
       const key = vc + '/' + ic;
       const fresh = shape.get(id) !== key;
-      const mesh = takeMesh(m, { idx: fresh, col: fresh });
+      const mesh = takeMesh(m, { uv: fresh, idx: fresh });
       if (mesh) {
         mesh.fresh = fresh;
         rec.mesh = mesh;
         transfer.push(mesh.pos.buffer);
-        if (fresh) transfer.push(mesh.idx.buffer, mesh.col.buffer);
+        if (fresh) transfer.push(mesh.idx.buffer, mesh.uv.buffer);
         shape.set(id, key);
       }
       posedAt.set(id, now);
@@ -154,7 +154,8 @@ onmessage = async (e) => {
       const t1 = performance.now();
       world = X.mp_world_create(BigInt(m.seed), m.villages, m.per);
       const atlas = picture((p, n) => X.mp_atlas_rgba(p, n));
-      postMessage({ t: 'ready', version: readCstr(X.mp_version()), loadMs: t1 - t0, worldMs: performance.now() - t1, atlas }, [atlas.data.buffer]);
+      const palette = picture((p, n) => X.mp_palette_rgba(p, n));
+      postMessage({ t: 'ready', version: readCstr(X.mp_version()), loadMs: t1 - t0, worldMs: performance.now() - t1, atlas, palette }, [atlas.data.buffer, palette.data.buffer]);
       last = performance.now();
       loop();
     } catch (err) {

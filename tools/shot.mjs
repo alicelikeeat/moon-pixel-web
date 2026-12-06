@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const report = [];
 let failed = false;
-for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot'], ['phone', { width: 390, height: 844 }, '?perf&shot']]) {
+for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot'], ['phone', { width: 390, height: 844 }, '?perf&shot'], ['desktop-palflip0', { width: 1280, height: 800 }, '?perf&shot&palflip=0']]) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1, hasTouch: name === 'phone', isMobile: name === 'phone' });
   const logs = [];
   page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
@@ -40,6 +40,9 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   await page.mouse.wheel(0, -900);
   await page.waitForTimeout(4000);
   await page.screenshot({ path: `${out}/${name}-2-closer.png` });
+  await page.mouse.wheel(0, -1500);
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: `${out}/${name}-3-closest.png` });
   const perf = await page.evaluate(() => window.__moonpixelPerf);
   report.push({ name, readyS, error: err ?? null, perf, logs: logs.slice(0, 40) });
   if (err) failed = true;
