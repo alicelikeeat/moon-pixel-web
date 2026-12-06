@@ -77,7 +77,9 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
     await page.waitForTimeout(2500);
     await page.screenshot({ path: `${out}/${name}-9-album.png`, timeout: 120000 });
   }
-  // the panels
+  // the panels (the summon panel closed first)
+  await page.click('#gclose').catch(() => {});
+  await page.waitForTimeout(500);
   for (const panel of ['nations', 'chronicle', 'map']) {
     await page.click(`[data-panel="${panel}"]`).catch((e) => logs.push('[panel] ' + e.message));
     await page.waitForTimeout(2500);
