@@ -44,7 +44,7 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   await page.waitForTimeout(3000);
   await page.screenshot({ path: `${out}/${name}-3-closest.png` });
   await page.evaluate(() => window.__moonpixelFollow && window.__moonpixelFollow());
-  await page.waitForTimeout(4000);
+  await page.waitForTimeout(9000);      // the anime 3D characters load (about 2 MB each)
   await page.screenshot({ path: `${out}/${name}-4-follow.png` });
   // do people move on the page? positions now and 6 s later (at 4x)
   await page.click('[data-speed="4"]').catch(() => {});
@@ -60,7 +60,7 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   await page.screenshot({ path: `${out}/${name}-5-anime.png` });
   // summon ten legends and photograph the show and the result
   if (name !== 'desktop' || true) {
-    await page.evaluate(() => window.__moonpixelStyle('block'));
+    await page.evaluate(() => window.__moonpixelStyle('vrm'));
     await page.click('#summon').catch((e) => logs.push('[summon] ' + e.message));
     await page.waitForTimeout(2500);
     await page.screenshot({ path: `${out}/${name}-6-summon-panel.png` });

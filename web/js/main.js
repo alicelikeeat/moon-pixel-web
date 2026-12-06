@@ -1,6 +1,7 @@
 // MoonPixel on the web: the page draws (Three.js), the worker runs the game (the Swift core as WebAssembly).
 import * as THREE from './vendor/three.module.min.js';
 import { initGacha, openGacha } from './gacha.js';
+import { Crowd } from './vrm.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 7) || 7;
@@ -12,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot') });
 renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 2 : 1.5));
-renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // the core's colours are final: pass them through as they are
+renderer.outputColorSpace = THREE.SRGBColorSpace;   // the core's pictures are sRGB (marked so below), as are the VRM characters'
 const scene = new THREE.Scene();
 const sky = new THREE.Color(0xa9d4f5);
 scene.background = sky;
@@ -53,7 +54,9 @@ const outlineMat = new THREE.ShaderMaterial({
       mv.xyz += n * clamp(-mv.z * 0.0018, 0.006, 0.09);
       gl_Position = projectionMatrix * mv;
     }`,
-  fragmentShader: `uniform vec3 ink; void main() { gl_FragColor = vec4(ink, 1.0); }`,
+  fragmentShader: `uniform vec3 ink; void main() { gl_FragColor = vec4(ink, 1.0);
+    #include <colorspace_fragment>
+  }`,
 });
 const outlines = params.get('outline') !== '0';
 function figureMesh(g) {
@@ -66,8 +69,16 @@ function setFigure(m, g) { m.geometry = g; if (m.children[0]) m.children[0].geom
 let spriteMat = null;
 
 // people: 'block' (iOS's plain 3D figures) or 'anime' (the rigged anime figures); remembered on this device
-let style = params.get('style') || (() => { try { return localStorage.getItem('moonpixel.style'); } catch { return null; } })() || 'block';
-if (style !== 'anime') style = 'block';
+// people: 'vrm' (anime 3D characters near the camera, block figures beyond), 'block' (iOS's plain 3D figures),
+// 'anime' (the core's rigged chibi figures); remembered on this device
+const saved = (k) => { try { return localStorage.getItem('moonpixel.' + k); } catch { return null; } };
+const save = (k, v) => { try { localStorage.setItem('moonpixel.' + k, v); } catch { /* private mode */ } };
+let style = params.get('style') || saved('style') || 'vrm';
+if (!['vrm', 'block', 'anime'].includes(style)) style = 'vrm';
+const workerStyle = () => (style === 'anime' ? 'anime' : 'block');
+const STYLE_NAMES = { vrm: '日漫', block: '方块', anime: 'Q版' };
+// how big people are drawn (1 = the core's size; houses and ground stay as they are)
+let peopleScale = Number(params.get('size') || saved('size') || 1.5);
 const blockModels = new Map();   // model key -> shared BufferGeometry
 // the palette's v is counted from the bottom (RealityKit's way): rows turned over to match (?palflip=0: as is)
 const palFlip = params.get('palflip') !== '0';
@@ -158,7 +169,10 @@ function hideHint() { clearTimeout(hintTimer); $('hint').classList.add('gone'); 
 // ---- the worker --------------------------------------------------------------------------------------------
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const base = new URL('../', import.meta.url).href;
-worker.postMessage({ t: 'start', base, style, seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
+const crowd = new Crowd(scene, base, { max: coarse ? 14 : 28, range: coarse ? 22 : 32 });
+crowd.enabled = style === 'vrm';
+crowd.scale = peopleScale;
+worker.postMessage({ t: 'start', base, style: workerStyle(), seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
 
 const chunks = new Map();     // "cx,cy" -> THREE.Group | 'pending'
 const people = new Map();     // id -> THREE.Mesh
@@ -182,7 +196,7 @@ function addChunk(msg) {
   const group = new THREE.Group();
   if (msg.ground) {
     const tex = new THREE.DataTexture(msg.tex.data, msg.tex.w, msg.tex.h, THREE.RGBAFormat);
-    tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+    tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     const ground = new THREE.Mesh(geometry(msg.ground, { uv: true }), new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
     ground.receiveShadow = true;
@@ -235,6 +249,7 @@ const billboardMat = () => new THREE.ShaderMaterial({
       vec4 c = texture2D(map, vUv);
       if (c.a < 0.5) discard;
       gl_FragColor = vec4(c.rgb, 1.0);
+      #include <colorspace_fragment>
       #include <fog_fragment>
     }`,
 });
@@ -329,7 +344,7 @@ function dropPerson(id) {
   if (follow === id) follow = null;
 }
 function updatePeople(frame) {
-  if (frame.style !== style) return;              // a frame made before the switch
+  if (frame.style !== workerStyle()) return;       // a frame made before the switch
   if (frame.reset) { for (const id of [...people.keys()]) dropPerson(id); for (const g of blockModels.values()) g.dispose(); blockModels.clear(); }
   for (const { key, mesh } of frame.models) blockModels.set(key, geometry(mesh, { uv: true }));
   const list = frame.people;
@@ -366,6 +381,7 @@ function updatePeople(frame) {
       mesh.userData.ring = ring; mesh.add(ring);
     }
     mesh.position.set(p.x, p.y, p.z);
+    mesh.scale.setScalar(peopleScale);
     mesh.rotation.set(0, p.heading, p.sleeping ? Math.PI / 2 : 0, 'YXZ');
   }
   for (const id of [...people.keys()]) if (!seen.has(id)) dropPerson(id);
@@ -389,6 +405,7 @@ worker.onmessage = (e) => {
     if (m.stage === 'download') $('substatus').textContent = '只有第一次需要下载，之后从浏览器缓存读取';
   } else if (m.t === 'ready') {
     const atlas = new THREE.DataTexture(m.atlas.data, m.atlas.w, m.atlas.h, THREE.RGBAFormat);
+    atlas.colorSpace = THREE.SRGBColorSpace;
     atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.NearestFilter; atlas.generateMipmaps = false; atlas.needsUpdate = true;
     spriteMat = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
     spriteBillboardMat = billboardMat();
@@ -396,6 +413,7 @@ worker.onmessage = (e) => {
     const pal = m.palette, row = pal.w * 4, px = new Uint8Array(pal.data.length);
     for (let y = 0; y < pal.h; y++) px.set(pal.data.subarray((palFlip ? pal.h - 1 - y : y) * row, (palFlip ? pal.h - y : y + 1) * row), y * row);
     palTex = new THREE.DataTexture(px, pal.w, pal.h, THREE.RGBAFormat);
+    palTex.colorSpace = THREE.SRGBColorSpace;
     palTex.magFilter = THREE.NearestFilter; palTex.minFilter = THREE.NearestFilter; palTex.generateMipmaps = false; palTex.needsUpdate = true;
     solidMat.map = palTex; peopleMat.map = palTex; solidMat.needsUpdate = peopleMat.needsUpdate = true;
     console.log(`MoonPixel core ${m.version}: loaded in ${m.loadMs.toFixed(0)} ms, world made in ${m.worldMs.toFixed(0)} ms`);
@@ -403,6 +421,7 @@ worker.onmessage = (e) => {
     ready = true;
     initGacha({
       request, style: () => style, palette: () => palTex, outline: () => outlineMat,
+      vrmFigure: (l) => crowd.figure(l.female, l.key),
       pause: (on) => { if (on) { speedBefore = curSpeed; worker.postMessage({ t: 'speed', speed: 0 }); } else worker.postMessage({ t: 'speed', speed: speedBefore }); },
       flyTo: (at) => { follow = null; cam.x = at.x; cam.z = at.z; cam.dist = 9; },
     }).then(() => { $('summon').disabled = false; });
@@ -444,17 +463,31 @@ function clock(t) {
 }
 
 function setStyle(next) {
+  const before = workerStyle();
   style = next;
-  try { localStorage.setItem('moonpixel.style', style); } catch { /* private mode */ }
-  $('style').textContent = style === 'block' ? '方块' : '动漫';
+  save('style', style);
+  $('style').textContent = STYLE_NAMES[style];
+  crowd.enabled = style === 'vrm';
+  crowd.clear(people);
+  if (workerStyle() === before) return;
   for (const id of [...people.keys()]) dropPerson(id);
   for (const g of blockModels.values()) g.dispose();
   blockModels.clear();
-  worker.postMessage({ t: 'style', style });
+  worker.postMessage({ t: 'style', style: workerStyle() });
 }
-$('style').textContent = style === 'block' ? '方块' : '动漫';
+$('style').textContent = STYLE_NAMES[style];
 $('summon').addEventListener('click', () => openGacha());
-$('style').addEventListener('click', () => setStyle(style === 'block' ? 'anime' : 'block'));
+$('style').addEventListener('click', () => setStyle({ vrm: 'block', block: 'anime', anime: 'vrm' }[style]));
+// settings: the size of people
+$('gear').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; });
+$('size').value = peopleScale;
+$('sizeval').textContent = peopleScale.toFixed(1) + '×';
+$('size').addEventListener('input', () => {
+  peopleScale = Number($('size').value);
+  crowd.scale = peopleScale;
+  $('sizeval').textContent = peopleScale.toFixed(1) + '×';
+  save('size', peopleScale);
+});
 
 for (const b of document.querySelectorAll('[data-speed]')) {
   b.addEventListener('click', () => {
@@ -489,12 +522,13 @@ function frame(now) {
     stream();
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }
   }
+  if (lastFrame && crowd.enabled) crowd.update(people, lastFrame.people, cam, now / 1000, dt);
   renderer.render(scene, camera);
   perf.frames++;
   if (now - perf.at > 1000) {
     perf.fps = perf.frames * 1000 / (now - perf.at); perf.frames = 0; perf.at = now;
     const avg = chunkMs.length ? chunkMs.reduce((a, b) => a + b, 0) / chunkMs.length : 0;
-    $('perf').textContent = `core ${perf.version ?? '…'}\nfps ${perf.fps.toFixed(0)}  sim ${perf.simMs.toFixed(1)} ms/turn\nchunk ${avg.toFixed(0)} ms  shown ${[...chunks.values()].filter((g) => g !== 'pending').length}\npeople ${people.size}  draws ${renderer.info.render.calls}`;
+    $('perf').textContent = `core ${perf.version ?? '…'}\nfps ${perf.fps.toFixed(0)}  sim ${perf.simMs.toFixed(1)} ms/turn\nchunk ${avg.toFixed(0)} ms  shown ${[...chunks.values()].filter((g) => g !== 'pending').length}\npeople ${people.size}  anime3d ${crowd.live.size}  draws ${renderer.info.render.calls}`;
     window.__moonpixelPerf = { fps: perf.fps, simMs: perf.simMs, chunkMs: avg, people: people.size, chunks: chunks.size, loadMs: perf.loadMs, worldMs: perf.worldMs };
   }
   requestAnimationFrame(frame);

@@ -199,6 +199,10 @@ function people(now) {
     const fx = d.getFloat32(12, true), fz = d.getFloat32(16, true), flags = d.getInt32(20, true);
     seen.add(id);
     const rec = { id, x, y: X.mp_ground_y(world, x, z), z, heading: Math.atan2(fx, fz), sleeping: !!(flags & MP_SLEEPING) };
+    if (flags & MP_MOVING) rec.moving = true;
+    if (flags & MP_WORKING) rec.working = true;
+    if (flags & 8) rec.female = true;
+    if (flags & 16) rec.child = true;
     const legend = (flags >> 8) & 7;
     if (legend) rec.legend = legend - 1;
     if (style === 'block') {

@@ -113,13 +113,14 @@ async function figure(key, dark = false) {
   const id = style + ':' + key + (dark ? ':dark' : '');
   if (art.has(id)) return art.get(id);
   const l = byKey[key];
-  const mesh = await api.request('figure', { legend: l, style });
-  if (!mesh) return '';
+  const anime3d = style === 'vrm' && api.vrmFigure ? await api.vrmFigure(l) : null;
+  const mesh = anime3d ? null : await api.request('figure', { legend: l, style: style === 'anime' ? 'anime' : 'block' });
+  if (!mesh && !anime3d) return '';
   if (!figRenderer) {
     const c = document.createElement('canvas');
     c.width = 240; c.height = 300;
     figRenderer = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
-    figRenderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    figRenderer.outputColorSpace = THREE.SRGBColorSpace;
     figScene = new THREE.Scene();
     figScene.add(new THREE.HemisphereLight(0xffffff, 0xb0a090, 0.75 * Math.PI));
     const sun = new THREE.DirectionalLight(0xfff0e0, 0.5 * Math.PI);
@@ -127,24 +128,34 @@ async function figure(key, dark = false) {
     figScene.add(sun);
     figCam = new THREE.PerspectiveCamera(30, 240 / 300, 0.01, 20);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(mesh.pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(mesh.nor, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(mesh.uv, 2));
-  g.setIndex(new THREE.BufferAttribute(mesh.idx, 1));
-  g.computeBoundingBox();
-  const mat = dark ? new THREE.MeshBasicMaterial({ color: 0x0d1526 }) : new THREE.MeshLambertMaterial({ map: api.palette() });
-  const m = new THREE.Mesh(g, mat);
-  if (!dark) m.add(new THREE.Mesh(g, api.outline()));
-  m.rotation.y = -0.45;
+  let m, g = null, mat = null, bb;
+  if (anime3d) {
+    m = anime3d;
+    if (dark) { mat = new THREE.MeshBasicMaterial({ color: 0x0d1526 }); m.traverse((o) => { if (o.isMesh) o.material = mat; }); }
+    m.rotation.y = -0.35;
+    m.updateMatrixWorld(true);
+    bb = new THREE.Box3().setFromObject(m);
+  } else {
+    g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(mesh.pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(mesh.nor, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(mesh.uv, 2));
+    g.setIndex(new THREE.BufferAttribute(mesh.idx, 1));
+    g.computeBoundingBox();
+    mat = dark ? new THREE.MeshBasicMaterial({ color: 0x0d1526 }) : new THREE.MeshLambertMaterial({ map: api.palette() });
+    m = new THREE.Mesh(g, mat);
+    if (!dark) m.add(new THREE.Mesh(g, api.outline()));
+    m.rotation.y = -0.45;
+    bb = g.boundingBox;
+  }
   figScene.add(m);
-  const bb = g.boundingBox, h = bb.max.y - bb.min.y;
+  const h = bb.max.y - bb.min.y;
   figCam.position.set(0, bb.min.y + h * 0.55, h * 2.25);
   figCam.lookAt(0, bb.min.y + h * 0.5, 0);
   figRenderer.setClearColor(0x000000, 0);
   figRenderer.render(figScene, figCam);
   const url = figRenderer.domElement.toDataURL('image/png');
-  figScene.remove(m); g.dispose(); mat.dispose();
+  figScene.remove(m); if (g) g.dispose(); if (mat) mat.dispose();
   art.set(id, url);
   return url;
 }
