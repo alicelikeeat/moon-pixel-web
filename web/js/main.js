@@ -169,7 +169,7 @@ function hideHint() { clearTimeout(hintTimer); $('hint').classList.add('gone'); 
 // ---- the worker --------------------------------------------------------------------------------------------
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const base = new URL('../', import.meta.url).href;
-const crowd = new Crowd(scene, base, { max: coarse ? 10 : 24, range: coarse ? 20 : 30 });
+const crowd = new Crowd(scene, base, { max: Number(params.get('vrmmax') || (coarse ? 10 : 24)), range: coarse ? 20 : 30 });
 crowd.enabled = style === 'vrm';
 crowd.scale = peopleScale;
 worker.postMessage({ t: 'start', base, warm: Number(params.get('warm') || 0), style: workerStyle(), seed, villages: Number(params.get('villages') ?? 4), per: Number(params.get('per') ?? 24) });
