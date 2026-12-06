@@ -170,6 +170,21 @@ function stream() {
   }
 }
 
+// following a villager: the camera's focus moves with them (F, or the button; a drag or a move lets go)
+let follow = null;
+function followNext() {
+  const ids = [...people.keys()].sort((a, b) => a - b);
+  if (!ids.length) return;
+  follow = ids[(ids.indexOf(follow) + 1) % ids.length];
+  const m = people.get(follow);
+  cam.x = m.position.x; cam.z = m.position.z;
+  if (cam.dist > 16) cam.dist = 12;
+  hideHint();
+}
+window.__moonpixelFollow = followNext;
+$('follow').addEventListener('click', followNext);
+addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'f') followNext(); });
+
 function updatePeople(list) {
   const seen = new Set();
   for (const p of list) {
@@ -190,7 +205,7 @@ function updatePeople(list) {
     mesh.position.set(p.x, p.y, p.z);
     mesh.rotation.set(0, p.heading, p.sleeping ? Math.PI / 2 : 0, 'YXZ');
   }
-  for (const [id, m] of people) if (!seen.has(id)) { scene.remove(m); m.geometry.dispose(); people.delete(id); }
+  for (const [id, m] of people) if (!seen.has(id)) { scene.remove(m); m.geometry.dispose(); people.delete(id); if (follow === id) follow = null; }
 }
 
 worker.onmessage = (e) => {
@@ -262,6 +277,9 @@ function frame(now) {
   if (keys.has('q')) cam.yaw += dt * 1.5;
   if (keys.has('e')) cam.yaw -= dt * 1.5;
   mx += stick.x; mz += stick.y;
+  if (mx || mz || pointers.size) follow = null;
+  const f = follow !== null && people.get(follow);
+  if (f) { cam.x += (f.position.x - cam.x) * Math.min(1, dt * 5); cam.z += (f.position.z - cam.z) * Math.min(1, dt * 5); }
   if (mx || mz) pan(mx * dt * cam.dist * 0.9, mz * dt * cam.dist * 0.9);
   if (lastFrame) cam.y += (lastFrame.focusY - cam.y) * Math.min(1, dt * 4);
   placeCamera();

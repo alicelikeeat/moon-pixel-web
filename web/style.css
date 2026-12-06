@@ -37,6 +37,10 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   font: 600 13px/1 inherit; font-family: inherit; padding: 7px 10px; border-radius: 999px; cursor: pointer;
   min-width: 36px;
 }
+.chip {
+  appearance: none; border: 0; font: 600 13px/1 inherit; font-family: inherit; color: var(--ink); cursor: pointer;
+  background: rgba(255, 255, 255, 0.55); padding: 8px 12px; border-radius: 999px;
+}
 .speeds button.on { background: rgba(255, 255, 255, 0.85); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); }
 
 .hint {

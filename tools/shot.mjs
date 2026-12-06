@@ -43,6 +43,9 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   await page.mouse.wheel(0, -1500);
   await page.waitForTimeout(3000);
   await page.screenshot({ path: `${out}/${name}-3-closest.png` });
+  await page.evaluate(() => window.__moonpixelFollow && window.__moonpixelFollow());
+  await page.waitForTimeout(4000);
+  await page.screenshot({ path: `${out}/${name}-4-follow.png` });
   const perf = await page.evaluate(() => window.__moonpixelPerf);
   report.push({ name, readyS, error: err ?? null, perf, logs: logs.slice(0, 40) });
   if (err) failed = true;
