@@ -108,8 +108,8 @@ async function refresh() {
 
 // ---- figures for the cards ---------------------------------------------------------------------------------
 let figScene = null, figCam, figTarget, figCanvas;
-async function figure(key, dark = false) {
-  const style = api.style();
+async function figure(key, dark = false, plain = false) {
+  const style = plain ? 'block' : api.style();
   const id = style + ':' + key + (dark ? ':dark' : '');
   if (art.has(id)) return art.get(id);
   const l = byKey[key];
@@ -209,10 +209,26 @@ async function album() {
       ${owned[l.key] && owned[l.key].copies > 1 ? `<span class="ai-copies">×${owned[l.key].copies}</span>` : ''}
     </button>`).join('');
   for (const b of el.querySelectorAll('.galbum-item')) b.onclick = () => detail(b.dataset.key, owned[b.dataset.key]);
-  for (const s of el.querySelectorAll('[data-art]')) {
-    const k = s.dataset.art;
-    figure(k, !owned[k]).then((u) => { if (u) s.style.backgroundImage = `url(${u})`; });
-  }
+  // pictures are made only for the items scrolled into view, one at a time (there are hundreds); locked
+  // legends are a plain dark figure
+  const queue = [];
+  let running = false;
+  const pump = async () => {
+    if (running) return;
+    running = true;
+    while (queue.length) {
+      const sEl = queue.shift(), k = sEl.dataset.art;
+      const u = await figure(k, !owned[k], !owned[k]);
+      if (u) sEl.style.backgroundImage = `url(${u})`;
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    running = false;
+  };
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); queue.push(e.target); }
+    pump();
+  }, { root: el.closest('.gbody'), rootMargin: '120px' });
+  for (const sEl of el.querySelectorAll('[data-art]')) io.observe(sEl);
 }
 
 async function detail(key, card) {
