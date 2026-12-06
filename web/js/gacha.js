@@ -135,8 +135,8 @@ async function figure(key, dark = false) {
     m = anime3d;
     if (dark) { mat = new THREE.MeshBasicMaterial({ color: 0x0d1526 }); m.traverse((o) => { if (o.isMesh) o.material = mat; }); }
     m.rotation.y = -0.35;
-    m.updateMatrixWorld(true);
-    bb = new THREE.Box3().setFromObject(m);
+    // (the character is scaled to stand one unit tall; its bone rig cannot be measured with a box)
+    bb = new THREE.Box3(new THREE.Vector3(-0.35, 0, -0.35), new THREE.Vector3(0.35, 1, 0.35));
   } else {
     g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(mesh.pos, 3));
