@@ -88,6 +88,32 @@ if (n > 0) {
   X.mp_mesh_free(m);
 }
 
+// do people move? positions and flags before and after 30 s of game time, and whether a walk pose changes
+{
+  const read = () => {
+    const k = X.mp_people_near(w, 0, 0, 400, 400, buf, 64), out = new Map();
+    for (let i = 0; i < k; i++) { const v = new DataView(mem.buffer, buf + i * 88, 88); out.set(v.getInt32(0, true), [v.getFloat32(4, true), v.getFloat32(8, true), v.getInt32(20, true)]); }
+    return out;
+  };
+  const a = read();
+  for (let i = 0; i < 60; i++) X.mp_world_tick(w, 0.5);
+  const b = read();
+  let moved = 0, far = 0;
+  const flags = {};
+  for (const [id, [x, z]] of a) { const q = b.get(id); if (!q) continue; const dd = Math.hypot(q[0] - x, q[1] - z); if (dd > 0.05) moved++; far = Math.max(far, dd); }
+  for (const [, [, , f]] of b) flags[f] = (flags[f] ?? 0) + 1;
+  console.log(`after 30 s: ${moved} of ${a.size} people moved (farthest ${far.toFixed(1)} tiles); flags ${JSON.stringify(flags)}`);
+  check(moved > 0, 'people move');
+  const clip = X.mp_alloc(8);
+  new Uint8Array(mem.buffer, clip, 5).set(Buffer.from('walk\0'));
+  const pose = (t) => { const m = X.mp_person_mesh(buf, clip, t, 0); X.mp_mesh_counts(m, counts, counts + 4); const [vc] = new Int32Array(mem.buffer, counts, 2); const p = X.mp_alloc(vc * 12); X.mp_mesh_copy(m, p, 0, 0, 0); const r = new Float32Array(mem.buffer, p, vc * 3).slice(); X.mp_dealloc(p); X.mp_mesh_free(m); return r; };
+  const p1 = pose(0.1), p2 = pose(0.4);
+  let diff = 0;
+  for (let i = 0; i < p1.length; i++) diff = Math.max(diff, Math.abs(p1[i] - p2[i]));
+  console.log(`walk pose at 0.1 s vs 0.4 s: largest vertex move ${diff.toFixed(3)} tiles`);
+  check(diff > 0.01, 'the walk is animated');
+}
+
 // a longer run: a minute of game time
 t = performance.now();
 for (let i = 0; i < 120; i++) X.mp_world_tick(w, 0.5);
