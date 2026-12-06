@@ -33,8 +33,10 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   } catch { logs.push('[timeout] the world did not appear in 3 minutes'); }
   const readyS = (Date.now() - t0) / 1000;
   const err = await page.evaluate(() => window.__moonpixelError);
+  const full = name === 'phone' || name === 'desktop';   // the long tour (summons, panels) on two sizes only
   await page.waitForTimeout(12000);       // let the chunks stream in and the people move
   await page.screenshot({ path: `${out}/${name}-1.png`, timeout: 120000 });
+  if (!full) { report.push({ name, readyS, error: err ?? null, logs: logs.slice(0, 20) }); if (err) failed = true; await page.close(); continue; }
   await page.mouse.move(viewport.width / 2, viewport.height / 2);
   await page.mouse.down(); await page.mouse.move(viewport.width / 2 + 180, viewport.height / 2 - 60, { steps: 10 }); await page.mouse.up();
   await page.mouse.wheel(0, -900);
@@ -59,7 +61,7 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   await page.waitForTimeout(5000);
   await page.screenshot({ path: `${out}/${name}-5-anime.png`, timeout: 120000 });
   // summon ten legends and photograph the show and the result
-  if (name !== 'desktop' || true) {
+  if (name === 'phone') {
     await page.evaluate(() => window.__moonpixelStyle('vrm'));
     await page.click('#summon').catch((e) => logs.push('[summon] ' + e.message));
     await page.waitForTimeout(2500);
@@ -80,7 +82,7 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
   // the panels (the summon panel closed first)
   await page.click('#gclose').catch(() => {});
   await page.waitForTimeout(500);
-  for (const panel of ['nations', 'chronicle', 'map']) {
+  for (const panel of name === 'phone' ? ['nations', 'chronicle', 'map'] : []) {
     await page.click(`[data-panel="${panel}"]`).catch((e) => logs.push('[panel] ' + e.message));
     await page.waitForTimeout(2500);
     await page.screenshot({ path: `${out}/${name}-p-${panel}.png`, timeout: 120000 });
