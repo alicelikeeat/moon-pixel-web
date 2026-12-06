@@ -103,3 +103,35 @@ struct PullOut: Encodable { let key, rarity: String; let rank: Int; let new: Boo
     guard let a = world(p)?.society.agents[Int(id)], a.alive else { out[0] = .nan; out[1] = .nan; return }
     out[0] = Float(a.pos.x / 16); out[1] = Float(a.pos.y / 16)
 }
+
+// MARK: diagnostics (the smoke test prints these)
+
+struct DebugOut: Encodable {
+    let agents, withNav, withTask, withPath, travelling, stunned, following, sleeping, legion: Int
+    let acts: [String: Int], stages: [String: Int]
+    let pathCalls, pathFails, pathExpanded: Int
+    let failActs: [String: Int]
+    let time: Double
+    let sampleThink: [Double]
+}
+@_cdecl("mp_debug") public func mp_debug(_ p: OpaquePointer?) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("null") }
+    let live = s.agents.values.filter { $0.alive }.sorted { $0.id < $1.id }
+    var acts: [String: Int] = [:], stages: [String: Int] = [:]
+    for a in live { if let t = a.task { acts[t.act, default: 0] += 1; stages["\(t.act):\(t.stage)", default: 0] += 1 } }
+    let now = s.world.time
+    let out = DebugOut(agents: live.count,
+                       withNav: live.filter { s.settlements[$0.sid]?.nav != nil }.count,
+                       withTask: live.filter { $0.task != nil }.count,
+                       withPath: live.filter { !$0.path.isEmpty }.count,
+                       travelling: live.filter { $0.travelling }.count,
+                       stunned: live.filter { now < $0.stunUntil }.count,
+                       following: live.filter { now < $0.followUntil }.count,
+                       sleeping: live.filter { $0.sleeping }.count,
+                       legion: live.filter { $0.legion != nil }.count,
+                       acts: acts, stages: stages,
+                       pathCalls: PathGrid.calls, pathFails: PathGrid.fails, pathExpanded: PathGrid.expanded,
+                       failActs: Society.failActs, time: now,
+                       sampleThink: live.prefix(6).map { $0.thinkT })
+    return hand(json(out))
+}

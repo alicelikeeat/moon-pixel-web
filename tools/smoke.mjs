@@ -102,6 +102,7 @@ if (n > 0) {
   const flags = {};
   for (const [id, [x, z]] of a) { const q = b.get(id); if (!q) continue; const dd = Math.hypot(q[0] - x, q[1] - z); if (dd > 0.05) moved++; far = Math.max(far, dd); }
   for (const [, [, , f]] of b) flags[f] = (flags[f] ?? 0) + 1;
+  console.log('debug: ' + str(X.mp_debug(w)));
   console.log(`after 30 s: ${moved} of ${a.size} people moved (farthest ${far.toFixed(1)} tiles); flags ${JSON.stringify(flags)}`);
   check(moved > 0, 'people move');
   const clip = X.mp_alloc(8);
