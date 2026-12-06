@@ -20,12 +20,12 @@ const server = createServer(async (req, res) => {
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const report = [];
-let failed = false;
+let failed = false, pageErrors = 0;
 for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 }, '?perf&shot&vrmmax=6'], ['town', { width: 1280, height: 800 }, '?perf&shot&vrmmax=6&warm=1800'], ['phone', { width: 390, height: 844 }, '?perf&shot&vrmmax=6'], ['phone-landscape', { width: 844, height: 390 }, '?perf&shot&vrmmax=6']]) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1, hasTouch: name.startsWith('phone'), isMobile: name.startsWith('phone') });
   const logs = [];
   page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
-  page.on('pageerror', (e) => { if (logs.filter((l) => l.startsWith('[pageerror]')).length < 4) logs.push(`[pageerror] ${e.message} @ ${(e.stack || '').split('\n').slice(1, 6).join(' | ')}`); });
+  page.on('pageerror', (e) => { pageErrors++; if (logs.filter((l) => l.startsWith('[pageerror]')).length < 4) logs.push(`[pageerror] ${e.message} @ ${(e.stack || '').split('\n').slice(1, 6).join(' | ')}`); });
   const t0 = Date.now();
   await page.goto(`http://localhost:8765/${query}`);
   try {
@@ -97,5 +97,6 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
 await browser.close();
 server.close();
 await writeFile(`${out}/report.json`, JSON.stringify(report, null, 2));
+if (pageErrors) { console.log(`${pageErrors} errors on the page: not deploying`); failed = true; }
 console.log(JSON.stringify(report, null, 2));
 if (failed) process.exit(1);
