@@ -80,6 +80,8 @@ const workerStyle = () => (style === 'anime' ? 'anime' : 'block');
 const STYLE_NAMES = { vrm: '日漫', block: '方块', anime: 'Q版' };
 // how big people are drawn (1 = the core's size; houses and ground stay as they are)
 let peopleScale = Number(params.get('size') || saved('size') || 1.5);
+// the director camera (on by default; below): declared here, the buttons read it as the page starts
+let director = (saved('director') ?? '1') === '1' && !params.has('shot');
 const blockModels = new Map();   // model key -> shared BufferGeometry
 // the palette's v is counted from the bottom (RealityKit's way): rows turned over to match (?palflip=0: as is)
 const palFlip = params.get('palflip') !== '0';
@@ -574,7 +576,6 @@ function placeLabels() {
 // controls hands the camera back for half a minute.
 const STORY = new Set(['war', 'truce', 'peace', 'captured', 'capture', 'founded', 'revived', 'unified', 'split', 'annex', 'monument',
   'legend_arrives', 'legend_realm', 'legend_crowned', 'nation_summons', 'legend_recruits', 'extinct', 'ally_aid', 'pact', 'capital_moved']);
-let director = (saved('director') ?? '1') === '1' && !params.has('shot');
 let dirAt = 0, dirShotUntil = 0, dirLastT = -1, dirQueue = [], dirHandsOff = 0, dirTarget = null, dirOrbit = 0;
 function setDirector(on) {
   director = on; save('director', on ? '1' : '0');
