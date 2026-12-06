@@ -76,9 +76,9 @@ if (n > 0) {
     for (let i = 0; i < p.length; i++) { lo[i % 3] = Math.min(lo[i % 3], p[i]); hi[i % 3] = Math.max(hi[i % 3], p[i]); }
     let ulo = [Infinity, Infinity], uhi = [-Infinity, -Infinity];
     for (let i = 0; i < u.length; i++) { ulo[i % 2] = Math.min(ulo[i % 2], u[i]); uhi[i % 2] = Math.max(uhi[i % 2], u[i]); }
-    const px = d.getFloat32(4, true), pz = d.getFloat32(8, true);
+    const dv = new DataView(mem.buffer, buf, 88), px = dv.getFloat32(4, true), pz = dv.getFloat32(8, true);
     console.log(`person box ${lo.map((v) => v.toFixed(2))} .. ${hi.map((v) => v.toFixed(2))}, uv ${ulo.map((v) => v.toFixed(3))} .. ${uhi.map((v) => v.toFixed(3))}`);
-    console.log(`ground under the person: ${X.mp_ground_y(w, px, pz).toFixed(2)}; flags ${d.getInt32(20, true)}`);
+    console.log(`ground under the person: ${X.mp_ground_y(w, px, pz).toFixed(2)}; flags ${dv.getInt32(20, true)}`);
     X.mp_dealloc(pos); X.mp_dealloc(uv);
   }
   t = performance.now();
