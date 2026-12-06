@@ -36,6 +36,8 @@ jobs:
           sha256sum /tmp/wasm-sdk.tar.gz
           swift sdk install /tmp/wasm-sdk.tar.gz
           swift sdk list
+      - name: Patch the core for WASI
+        run: sh tools/patch-core.sh
       - name: Build
         working-directory: bridge
         run: |
