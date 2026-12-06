@@ -80,5 +80,8 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   .bar { gap: 8px; padding-left: 12px; }
   .tag { display: none; }
   .stats { font-size: 12px; gap: 6px; }
+  #clock { display: none; }
+  .title { font-size: 15px; }
+  .chip { padding: 7px 10px; }
   .speeds button { padding: 7px 7px; min-width: 30px; }
 }
