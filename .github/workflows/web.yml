@@ -30,14 +30,16 @@ jobs:
           submodules: true
       - name: Core commit
         id: key
-        run: echo "core=$(git -C core rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "core=$(git -C core rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "files=$(find bridge tools/patch-core.sh .github/workflows/web.yml -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
         shell: bash
       # the module only changes with the core, the bridge or the build: a page-only change reuses it
       - uses: actions/cache@v4
         id: cache
         with:
           path: out/MoonPixelWeb.wasm
-          key: wasm-${{ env.SWIFT_VERSION }}-${{ steps.key.outputs.core }}-${{ hashFiles('bridge/**', 'tools/patch-core.sh', '.github/workflows/web.yml') }}
+          key: wasm-${{ env.SWIFT_VERSION }}-${{ steps.key.outputs.core }}-${{ steps.key.outputs.files }}
       - name: WebAssembly SDK
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
