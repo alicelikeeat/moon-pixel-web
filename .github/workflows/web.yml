@@ -96,7 +96,7 @@ jobs:
           submodules: true
       - name: Legends and summons
         working-directory: core/ios
-        run: swift test -c release -Xswiftc -enable-testing --filter GachaTests
+        run: swift test -c release -Xswiftc -enable-testing --filter "GachaTests|LevelTests|PrimeGodRealmTests"
 
   check:
     needs: wasm
