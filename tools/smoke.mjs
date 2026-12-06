@@ -120,6 +120,26 @@ t = performance.now();
 for (let i = 0; i < 120; i++) X.mp_world_tick(w, 0.5);
 console.log(`60 s of game time in ${(performance.now() - t).toFixed(0)} ms; population ${X.mp_world_population(w)}`);
 console.log(`memory: ${(mem.buffer.byteLength / 1048576).toFixed(0)} MB`);
+// save and load: the world comes back the same
+{
+  const lp = X.mp_alloc(4);
+  t = performance.now();
+  const sp = X.mp_save(w, lp);
+  const n = new Int32Array(mem.buffer, lp, 1)[0];
+  const bytes = new Uint8Array(mem.buffer, sp, n).slice();
+  console.log(`save: ${(n / 1048576).toFixed(2)} MB in ${(performance.now() - t).toFixed(0)} ms`);
+  const p = X.mp_alloc(n);
+  new Uint8Array(mem.buffer, p, n).set(bytes);
+  t = performance.now();
+  const w2 = X.mp_world_load(p, n);
+  console.log(`load: ${(performance.now() - t).toFixed(0)} ms`);
+  check(w2 !== 0, 'the save loads');
+  check(X.mp_world_population(w2) === X.mp_world_population(w), `same people (${X.mp_world_population(w2)})`);
+  check(Math.abs(X.mp_world_time(w2) - X.mp_world_time(w)) < 1e-6, 'same time');
+  for (let i = 0; i < 20; i++) X.mp_world_tick(w2, 0.5);
+  check(X.mp_world_population(w2) > 0, 'and it runs on');
+  X.mp_world_destroy(w2);
+}
 X.mp_world_destroy(w);
 if (failed) process.exit(1);
 console.log('smoke ok');
