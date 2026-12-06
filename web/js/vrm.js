@@ -149,7 +149,6 @@ function pose(h, p, t) {
     b('leftLowerArm')?.rotation.set(0, -0.3, 0);
     b('rightLowerArm')?.rotation.set(0, 0.3, 0);
     b('spine')?.rotation.set(0.06, 0.08 * s, 0);
-    const hips = b('hips'); if (hips) hips.position.y = 0;
   } else if (p.working) {
     const s = Math.sin(t * 5);
     b('rightUpperArm')?.rotation.set(-1.1 - 0.55 * s, 0, down * 0.6);

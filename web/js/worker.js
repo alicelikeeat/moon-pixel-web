@@ -166,6 +166,21 @@ function gacha(m) {
     if (mesh) gachaTransfer.push(mesh.pos.buffer, mesh.uv.buffer, mesh.idx.buffer, mesh.nor.buffer);
     return mesh;
   }
+  if (m.op === 'status') return parse(X.mp_status(world, focus.x, focus.z));
+  if (m.op === 'nations') return parse(X.mp_nations(world));
+  if (m.op === 'towns') return parse(X.mp_towns(world));
+  if (m.op === 'city') return parse(X.mp_city(world, m.id));
+  if (m.op === 'chronicle') return parse(X.mp_chronicle(world, m.major, m.limit));
+  if (m.op === 'map') {
+    const d = parse(X.mp_map(world, m.x, m.z, m.reach, m.political));
+    if (!d) return null;
+    const n = X.mp_map_pixels(0, 0), p = X.mp_alloc(n);
+    X.mp_map_pixels(p, n);
+    d.pixels = u8(p, n).slice();
+    X.mp_dealloc(p);
+    gachaTransfer.push(d.pixels.buffer);
+    return d;
+  }
   if (m.op === 'where') {
     const o = X.mp_alloc(8); X.mp_agent_xz(world, m.agent, o); const [x, z] = new Float32Array(mem.buffer, o, 2); X.mp_dealloc(o);
     return Number.isNaN(x) ? null : { x, z, y: X.mp_ground_y(world, x, z) };

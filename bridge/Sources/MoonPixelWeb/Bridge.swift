@@ -100,6 +100,7 @@ func read<T>(_ field: T) -> String {
 @_cdecl("mp_world_create") public func mp_world_create(_ seed: Int64, _ villages: Int32, _ per: Int32) -> OpaquePointer? {
     let w = OpenWorld(seed: Int(seed), budget: MemoryBudget(overrideMB: 512))
     let s = Society(world: w, seed: Int(seed))
+    s.zh = true                                     // the web version speaks Chinese (names, chronicle)
     s.bootstrap(origin: TilePos(0, 0), villages: Int(max(0, villages)), per: Int(max(0, per)))
     return OpaquePointer(Unmanaged.passRetained(WorldHandle(s)).toOpaque())
 }

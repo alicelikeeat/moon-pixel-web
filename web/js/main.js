@@ -2,6 +2,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { initGacha, openGacha } from './gacha.js';
 import { Crowd } from './vrm.js';
+import { initPanels, openCity } from './panels.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 7) || 7;
@@ -426,6 +427,7 @@ worker.onmessage = (e) => {
       pause: (on) => { if (on) { speedBefore = curSpeed; worker.postMessage({ t: 'speed', speed: 0 }); } else worker.postMessage({ t: 'speed', speed: speedBefore }); },
       flyTo: (at) => { follow = null; cam.x = at.x; cam.z = at.z; cam.dist = 9; },
     }).then(() => { $('summon').disabled = false; });
+    initPanels({ request, flyTo: (at) => { follow = null; cam.x = at.x; cam.z = at.z; if (cam.dist > 60) cam.dist = 40; }, focus: () => ({ x: cam.x, z: cam.z }) });
   } else if (m.t === 'frame') {
     lastFrame = m;
     if (!cam.placed && m.people.length) {     // start where most villagers are together
@@ -441,7 +443,7 @@ worker.onmessage = (e) => {
     if (m.simMs !== undefined) perf.simMs = m.simMs;
     updatePeople(m);
     $('pop').textContent = `人口 ${m.population}`;
-    $('clock').textContent = clock(m.time);
+    if (!status) $('clock').textContent = clock(m.time);
     if (!$('loading').classList.contains('done') && chunks.size && [...chunks.values()].some((g) => g !== 'pending')) {
       $('loading').classList.add('done');
       window.__moonpixelReady = true;
@@ -491,6 +493,77 @@ async function updateProps(now) {
     }
     for (const [id, m] of props) if (!seen.has(id)) { scene.remove(m); props.delete(id); }
   } finally { propsBusy = false; }
+}
+
+// ---- time of day, weather, and town names ----------------------------------------------------------------
+let status = null, statusAt = 0, townsAt = 0, townList = [];
+const SKY_DAY = new THREE.Color(0xa9d4f5), SKY_NIGHT = new THREE.Color(0x141a38), SKY_DUSK = new THREE.Color(0xf0a878);
+const hemi = scene.children.find((o) => o.isHemisphereLight);
+const fallGeo = new THREE.BufferGeometry();
+const FALL_N = coarse ? 900 : 1800;
+fallGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FALL_N * 3), 3));
+const fallMat = new THREE.PointsMaterial({ size: 0.18, color: 0xb8d0ff, transparent: true, opacity: 0.8, depthWrite: false });
+const fall = new THREE.Points(fallGeo, fallMat);
+fall.frustumCulled = false; fall.visible = false;
+scene.add(fall);
+let flashUntil = 0;
+async function updateStatus(now) {
+  if (now - statusAt < 1000) return;
+  statusAt = now;
+  status = await request('status');
+  if (!status) return;
+  const h = Math.floor(status.hour), m = Math.floor((status.hour % 1) * 60);
+  $('clock').textContent = `第${status.day + 1}天 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} · ${status.weather}`;
+  if (now - townsAt > 3000) { townsAt = now; townList = (await request('towns')) || []; }
+}
+function applySky(now, dt) {
+  if (!status) return;
+  const h = status.hour;
+  const day = Math.max(0, Math.min(1, Math.sin((h - 5.5) / 15 * Math.PI) * 1.6));      // 0 at night, 1 by mid-morning
+  const dusk = Math.max(0, 1 - Math.abs(h - 19) / 1.6) + Math.max(0, 1 - Math.abs(h - 6) / 1.4);
+  const dim = 1 - (status.dim || 0);
+  sky.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(SKY_DUSK, Math.min(0.45, dusk * 0.45)).multiplyScalar(0.55 + 0.45 * dim);
+  if (now < flashUntil) sky.lerp(new THREE.Color(0xffffff), 0.6);
+  scene.fog.color.copy(sky);
+  if (hemi) hemi.intensity = (0.22 + 0.48 * day) * dim * Math.PI;
+  const a = (h - 6) / 12 * Math.PI;                                                    // the sun crosses the sky east to west
+  SUN_DIR.set(Math.cos(a) * 0.9, Math.max(0.12, Math.sin(a)) * 1.1, 0.45).normalize();
+  sun.intensity = (day > 0.02 ? 0.45 * day : 0.06) * dim * Math.PI;
+  sun.color.set(day > 0.02 ? 0xfff4e0 : 0x8aa0ff);
+  // rain, snow; fog draws the view in
+  const kind = status.fall;
+  fall.visible = kind === 1 || kind === 2;
+  if (fall.visible) {
+    fallMat.size = kind === 2 ? 0.34 : 0.16; fallMat.color.set(kind === 2 ? 0xffffff : 0xb8d0ff);
+    const p = fallGeo.attributes.position.array, speed = kind === 2 ? 3 : 22;
+    for (let i = 0; i < FALL_N; i++) {
+      if (p[i * 3 + 1] === 0 && p[i * 3] === 0) { p[i * 3] = (Math.random() - 0.5) * 70; p[i * 3 + 1] = Math.random() * 30; p[i * 3 + 2] = (Math.random() - 0.5) * 70; }
+      p[i * 3 + 1] -= speed * dt;
+      if (kind === 2) p[i * 3] += Math.sin(now / 700 + i) * dt * 0.6;
+      if (p[i * 3 + 1] < 0) p[i * 3 + 1] += 30;
+    }
+    fallGeo.attributes.position.needsUpdate = true;
+    fall.position.set(cam.x, cam.y, cam.z);
+  }
+  const near = kind === 3 ? 8 : VIEW * 32 * 0.75, far = kind === 3 ? 60 : VIEW * 32 * 1.35;
+  scene.fog.near += (near - scene.fog.near) * Math.min(1, dt * 2); scene.fog.far += (far - scene.fog.far) * Math.min(1, dt * 2);
+  if (status.thunder && Math.random() < dt * 0.15) flashUntil = now + 120;
+}
+const labels = new Map();
+function placeLabels() {
+  const box = $('labels');
+  const seen = new Set();
+  for (const t of townList) {
+    if (Math.hypot(t.x - cam.x, t.z - cam.z) > VIEW * 32 * 1.2) continue;
+    const v = new THREE.Vector3(t.x, t.y + 5, t.z).project(camera);
+    if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) continue;
+    seen.add(t.id);
+    let el = labels.get(t.id);
+    if (!el) { el = document.createElement('button'); el.className = 'tlabel'; el.onclick = () => openCity(t.id); box.appendChild(el); labels.set(t.id, el); }
+    el.innerHTML = `<i style="background:${t.color}"></i>${t.name}${t.capital ? ' ★' : ''} <span>${t.pop}</span>`;
+    el.style.transform = `translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px) translate(-50%, -100%)`;
+  }
+  for (const [id, el] of labels) if (!seen.has(id)) { el.remove(); labels.delete(id); }
 }
 
 function clock(t) {
@@ -558,7 +631,7 @@ function frame(now) {
     stream();
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }
   }
-  if (ready && cam.placed) updateProps(now);
+  if (ready && cam.placed) { updateProps(now); updateStatus(now); applySky(now, dt); placeLabels(); }
   // the level of the villager being followed, over their head
   const lv = $('lvl');
   const fp = follow !== null && lastFrame && lastFrame.people.find((q) => q.id === follow);

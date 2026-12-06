@@ -183,6 +183,22 @@ nonisolated(unsafe) var propMakers: [String: () -> Mesh3D] = [:]
             if propMakers[key] == nil { let c = l.color; propMakers[key] = { Figure3D.standard(color: RGBA(hex: c)) } }
             out.append(PropOut(id: "std\(l.id)", key: key, x: Float(l.pos.x / 16), y: ground(l.pos), z: Float(l.pos.y / 16), yaw: 0))
         }
+        if s.realm.transportBox != nil {
+            for v in s.net.vehicles where v.pos.distance(to: centre) <= reach + 160 {
+                let key: String
+                if v.kind == .car, let paint = v.paint {
+                    let cm = v.carModel
+                    key = "car:\(cm.rawValue):\(paint)"
+                    if propMakers[key] == nil { propMakers[key] = { Figure3D.car(cm, paint: paint) } }
+                } else {
+                    let k = v.kind
+                    key = "vehicle:\(k.rawValue)"
+                    if propMakers[key] == nil { propMakers[key] = { Figure3D.vehicle(k) } }
+                }
+                let base: Float = v.kind.mode == .water ? ground(v.pos) + 0.35 : ground(v.pos)
+                out.append(PropOut(id: "v\(v.id)", key: key, x: Float(v.x / 16), y: base + Float(v.z), z: Float(v.y / 16), yaw: Float(-v.heading)))
+            }
+        }
         for m in s.machinesInView() where abs(m.pos.x - centre.x) < reach * 1.5 && abs(m.pos.y - centre.y) < reach * 1.5 {
             let key = "machine:\(m.kind):\(m.color)"
             if propMakers[key] == nil { let k = m.kind, c = m.color; propMakers[key] = { Figure3D.machine(k, color: RGBA(hex: c)) } }
@@ -199,4 +215,119 @@ nonisolated(unsafe) var propMakers: [String: () -> Mesh3D] = [:]
     let m = make()
     guard !m.isEmpty else { return nil }
     return OpaquePointer(Unmanaged.passRetained(MeshHandle(m, colors: [])).toOpaque())
+}
+
+
+// MARK: panels: the time and weather, nations, towns, the chronicle, the map
+
+struct StatusOut: Encodable {
+    let time, hour: Double
+    let day, year: Int
+    let night: Bool
+    let weather: String
+    let fall: Int, thunder: Bool, dim: Double
+    let population, nations, towns: Int
+}
+@_cdecl("mp_status") public func mp_status(_ p: OpaquePointer?, _ x: Float, _ z: Float) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("null") }
+    let w = s.world
+    let wx = s.weather(at: Vec2(Double(x) * 16, Double(z) * 16))
+    let day = Int(w.time / MP.daySeconds)
+    return hand(json(StatusOut(time: w.time, hour: w.hour, day: day, year: Int(w.time / MP.year) + 1, night: w.isNight, weather: s.weatherName,
+                               fall: wx.fall, thunder: wx.thunder, dim: wx.dim, population: s.agents.count,
+                               nations: s.realm.nations.filter { ($0.status ?? 0) != 2 }.count,
+                               towns: s.settlements.values.filter { !$0.abandoned }.count)))
+}
+
+struct NationOut: Encodable {
+    let id: Int, name, color, leader, tech: String
+    let pop, towns, soldiers: Int
+    let food, pressure, fatigue, share: Double
+    let landless, atWar: Bool
+    let allies, foes: [String]
+    let founder: String?
+    let legends: Int
+}
+struct RelationOut: Encodable { let a, b, ca, cb: String; let state: Int; let value: Double; let pact: Bool }
+struct NationsOut: Encodable { let nations: [NationOut]; let relations: [RelationOut] }
+@_cdecl("mp_nations") public func mp_nations(_ p: OpaquePointer?) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("null") }
+    let legendsBy = Dictionary(grouping: s.agents.values.filter { $0.alive && $0.legend != nil }, by: { $0.nation ?? 0 }).mapValues { $0.count }
+    let ns = s.nationInfos().map { i in
+        NationOut(id: i.id, name: i.name, color: i.color, leader: i.leader, tech: i.tech, pop: i.pop, towns: i.towns, soldiers: i.soldiers,
+                  food: i.food, pressure: i.pressure, fatigue: i.fatigue, share: i.share, landless: i.landless, atWar: i.atWar,
+                  allies: i.allies.map { $0.name }, foes: i.foes,
+                  founder: s.realm.nation(i.id)?.founder.flatMap { Legends.byKey[$0]?.zh }, legends: legendsBy[i.id] ?? 0)
+    }
+    let rels = s.realm.relations.compactMap { r -> RelationOut? in
+        guard let a = s.realm.nation(r.a), let b = s.realm.nation(r.b), (a.status ?? 0) != 2, (b.status ?? 0) != 2 else { return nil }
+        return RelationOut(a: a.name(zh: true), b: b.name(zh: true), ca: a.color, cb: b.color, state: r.state, value: r.value, pact: r.pact)
+    }
+    return hand(json(NationsOut(nations: ns, relations: rels)))
+}
+
+struct TownOut: Encodable { let id: Int; let name, nation, color, kind: String; let capital: Bool; let pop: Int; let x, y, z: Float }
+/// Every living town: where it is (tiles), whose it is, how many live there.
+@_cdecl("mp_towns") public func mp_towns(_ p: OpaquePointer?) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("[]") }
+    let out = s.settlements.values.filter { !$0.abandoned }.sorted { $0.id < $1.id }.map { t -> TownOut in
+        let n = t.nation.flatMap { s.realm.nation($0) }
+        return TownOut(id: t.id, name: t.name(zh: true), nation: n?.name(zh: true) ?? "", color: n?.color ?? "#ffffff",
+                       kind: s.cityInfo(t.id)?.kindName ?? "", capital: n?.capital == t.id, pop: t.members.count,
+                       x: Float(t.center.x) + 0.5, y: Terrain3D.groundY(world: s.world, at: t.center.center), z: Float(t.center.y) + 0.5)
+    }
+    return hand(json(out))
+}
+
+struct CityOut: Encodable {
+    let id: Int; let name, nation, color, kindName, former: String
+    let capital, siege: Bool
+    let pop, soldiers, homeless, beds: Int
+    let stocks: [[String]]; let landmarks: [String]; let history: [String]
+    let governance, unrest: Double
+    let levels: [Int]
+    let legends: [String]
+}
+@_cdecl("mp_city") public func mp_city(_ p: OpaquePointer?, _ sid: Int32) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society, let c = s.cityInfo(Int(sid)), let t = s.settlements[Int(sid)] else { return hand("null") }
+    let people = t.members.compactMap { s.agents[$0] }.filter { $0.alive }
+    let levels = people.map { s.level(of: $0) }.sorted(by: >)
+    return hand(json(CityOut(id: c.id, name: c.name, nation: c.nation, color: c.color, kindName: c.kindName, former: c.former,
+                             capital: c.capital, siege: c.siege, pop: c.pop, soldiers: c.soldiers, homeless: c.homeless, beds: c.beds,
+                             stocks: c.stocks.map { [$0.0, "\($0.1)"] }, landmarks: c.landmarks.map { $0.function.isEmpty ? $0.name : "\($0.name)（\($0.function)）" }, history: c.history,
+                             governance: c.governance, unrest: c.unrest, levels: Array(levels.prefix(200)),
+                             legends: people.compactMap { s.legend(of: $0).map { "\($0.zh)（\($0.rarity.label)）" } })))
+}
+
+struct ChronOut: Encodable { let t: Double; let day: Int; let text, place, kind: String; let major, gone: Bool; let x, z: Float }
+@_cdecl("mp_chronicle") public func mp_chronicle(_ p: OpaquePointer?, _ majorOnly: Int32, _ limit: Int32) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("[]") }
+    let out = s.chronicleView(majorOnly: majorOnly != 0, limit: Int(max(1, limit))).map { v in
+        ChronOut(t: v.entry.t, day: Int(v.entry.t / MP.daySeconds) + 1, text: v.entry.text, place: v.place, kind: v.entry.kind,
+                 major: v.entry.major, gone: v.gone, x: Float(v.entry.x / 16), z: Float(v.entry.y / 16))
+    }
+    return hand(json(out))
+}
+
+nonisolated(unsafe) let worldMap = WorldMap()
+nonisolated(unsafe) var mapPicture: [UInt8] = []
+struct MapOut: Encodable {
+    struct Marker: Encodable { let kind, name, color: String; let fx, fy: Double; let x, z: Int }
+    let w, h: Int; let markers: [Marker]
+    /// The tiles the picture covers: from (ox, oz), `span` tiles across and down.
+    let ox, oz, span: Int
+}
+/// Paint the map round (x, z) tiles, `reach` chunks each way, political (nations) or terrain; the picture is
+/// then copied with mp_map_pixels.
+@_cdecl("mp_map") public func mp_map(_ p: OpaquePointer?, _ x: Float, _ z: Float, _ reach: Int32, _ political: Int32) -> UnsafePointer<CChar> {
+    guard let s = world(p)?.society else { return hand("null") }
+    worldMap.political = political != 0
+    let (b, marks) = worldMap.render(s, centre: TilePos(Int(x), Int(z)), reach: Int(max(2, min(200, reach))), zh: true)
+    mapPicture = b.px
+    return hand(json(MapOut(w: b.w, h: b.h, markers: marks.map { .init(kind: $0.kind.rawValue, name: $0.name, color: $0.color, fx: $0.fx, fy: $0.fy, x: $0.tile.x, z: $0.tile.y) },
+                            ox: worldMap.origin.x * 32, oz: worldMap.origin.y * 32, span: worldMap.side * 32)))
+}
+@_cdecl("mp_map_pixels") public func mp_map_pixels(_ out: UnsafeMutablePointer<UInt8>?, _ cap: Int32) -> Int32 {
+    if let out = out, Int(cap) >= mapPicture.count { mapPicture.withUnsafeBufferPointer { out.update(from: $0.baseAddress!, count: mapPicture.count) } }
+    return Int32(mapPicture.count)
 }

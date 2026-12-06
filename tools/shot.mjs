@@ -77,6 +77,14 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
     await page.waitForTimeout(2500);
     await page.screenshot({ path: `${out}/${name}-9-album.png`, timeout: 120000 });
   }
+  // the panels
+  for (const panel of ['nations', 'chronicle', 'map']) {
+    await page.click(`[data-panel="${panel}"]`).catch((e) => logs.push('[panel] ' + e.message));
+    await page.waitForTimeout(2500);
+    await page.screenshot({ path: `${out}/${name}-p-${panel}.png`, timeout: 120000 });
+    await page.click('#sheet-close').catch(() => {});
+    await page.waitForTimeout(500);
+  }
   const perf = await page.evaluate(() => window.__moonpixelPerf);
   report.push({ name, readyS, error: err ?? null, perf, logs: logs.slice(0, 40) });
   if (err) failed = true;
