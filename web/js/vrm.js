@@ -37,6 +37,7 @@ export class Crowd {
     this.models = new Map();                // base index -> { scene, humanoid, height } | 'loading' | 'failed'
     this.live = new Map();                  // person id -> { obj, humanoid, base, phase }
     this.enabled = true;
+    this.renderer = opts.renderer;
   }
 
   load(i) {
@@ -58,13 +59,8 @@ export class Crowd {
     return w;
   }
 
-  /** A standing clone for a picture (a summon card): the character a legend of this sex and key wears. */
-  async figure(female, key) {
-    let h = 0;
-    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    const list = female ? FEMALE : MALE;
-    const bi = list[h % list.length];
-    await this.load(bi);
+  /** A posed standing clone of character `bi`, one unit tall. */
+  standing(bi) {
     const model = this.models.get(bi);
     if (!model || typeof model === 'string') return null;
     const inner = SkeletonUtils.clone(model.scene);
@@ -77,8 +73,44 @@ export class Crowd {
     inner.add(humanoid.normalizedHumanBonesRoot);
     pose(humanoid, { moving: false, working: false }, 1.2);
     humanoid.update();
-    obj.scale.setScalar(1 / model.height);
+    // a unit-tall wrapper: the clone inside scaled to one unit, so the villager's size is set on the outside
+    inner.scale.setScalar(1 / model.height);
+    obj.userData.humanoid = humanoid;
     return obj;
+  }
+
+  /** A standing clone for a picture (a summon card): the character a legend of this sex and key wears. */
+  async figure(female, key) {
+    let h = 0;
+    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const list = female ? FEMALE : MALE;
+    const bi = list[h % list.length];
+    await this.load(bi);
+    return this.standing(bi);
+  }
+
+  /** The character drawn once, standing, into a picture: far-off villagers wearing it are this picture,
+   *  turned to the camera (the same character as near ones, only flat). */
+  impostor(bi) {
+    if (!this.pictures) this.pictures = new Map();
+    if (this.pictures.has(bi)) return this.pictures.get(bi);
+    const obj = this.renderer && this.standing(bi);
+    if (!obj) return null;
+    const rt = new THREE.WebGLRenderTarget(128, 256, { samples: 4 });
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb0a090, 0.75 * Math.PI));
+    const sun = new THREE.DirectionalLight(0xfff0e0, 0.45 * Math.PI); sun.position.set(1, 2, 2); scene.add(sun);
+    scene.add(obj);
+    const cam = new THREE.OrthographicCamera(-0.26, 0.26, 1.02, -0.02, 0.01, 10);
+    cam.position.set(0, 0.5, 3); cam.lookAt(0, 0.5, 0);
+    const r = this.renderer, prev = r.getRenderTarget(), prevAlpha = r.getClearAlpha(), prevColor = new THREE.Color();
+    r.getClearColor(prevColor);
+    r.setRenderTarget(rt); r.setClearColor(0x000000, 0); r.clear(); r.render(scene, cam);
+    r.setRenderTarget(prev); r.setClearColor(prevColor, prevAlpha);
+    const mat = new THREE.SpriteMaterial({ map: rt.texture, alphaTest: 0.4, fog: true });
+    this.pictures.set(bi, mat);
+    return mat;
   }
 
   pick(p) {
@@ -86,50 +118,68 @@ export class Crowd {
     return list[Math.abs(p.id * 2654435761 >>> 0) % list.length];
   }
 
-  /** Called every frame after the block figures are placed: dresses the nearest villagers. */
+  /** Called every frame after the block figures are placed: the nearest villagers wear their character in
+   *  3D, everyone else in view its standing picture. Who wears 3D changes slowly: someone keeps it until they
+   *  are well outside the range, and newcomers take it only when a place is free. */
   update(people, list, focus, time, dt) {
-    const want = new Map();
-    if (this.enabled) {
-      const near = list.filter((p) => Math.hypot(p.x - focus.x, p.z - focus.z) < this.range)
-        .sort((a, b) => Math.hypot(a.x - focus.x, a.z - focus.z) - Math.hypot(b.x - focus.x, b.z - focus.z))
-        .slice(0, this.max);
-      for (const p of near) want.set(p.id, p);
+    const byId = new Map(list.map((p) => [p.id, p]));
+    const d = (p) => Math.hypot(p.x - focus.x, p.z - focus.z);
+    // keep those already in 3D while they stay within 1.4 times the range
+    for (const [id, l] of this.live) {
+      const p = byId.get(id);
+      if (!this.enabled || !p || d(p) > this.range * 1.4) { this.scene.remove(l.obj); this.live.delete(id); }
     }
-    for (const [id, l] of this.live) if (!want.has(id)) { this.scene.remove(l.obj); this.live.delete(id); const m = people.get(id); if (m) m.visible = true; }
-    for (const [id, p] of want) {
+    if (this.enabled) {
+      const free = this.max - this.live.size;
+      if (free > 0) {
+        const cands = list.filter((p) => !this.live.has(p.id) && d(p) < this.range).sort((a, b) => d(a) - d(b)).slice(0, free);
+        for (const p of cands) {
+          const bi = this.pick(p);
+          this.load(bi);
+          const obj = this.models.get(bi) && typeof this.models.get(bi) !== 'string' ? this.standing(bi) : null;
+          if (!obj) continue;
+            this.live.set(p.id, { obj, phase: (p.id % 97) * 0.37 });
+          this.scene.add(obj);
+        }
+      }
+    }
+    if (!this.sprites) this.sprites = new Map();
+    const seenSprite = new Set();
+    for (const p of list) {
+      const block = people.get(p.id);
+      const l = this.live.get(p.id);
+      const h = (p.child ? 0.68 : 1) * 0.95 * this.scale;
+      if (l) {
+        if (block) block.visible = false;
+        l.obj.scale.setScalar(h);
+        l.obj.position.set(p.x, p.y, p.z);
+        l.obj.rotation.set(0, p.heading, p.sleeping ? Math.PI / 2 : 0, 'YXZ');
+        const hum = l.obj.userData.humanoid;
+        if (hum) { pose(hum, p, time + l.phase); hum.update(); }
+        continue;
+      }
+      if (!this.enabled) continue;
       const bi = this.pick(p);
       this.load(bi);
-      const model = this.models.get(bi);
-      let l = this.live.get(id);
-      if (!l) {
-        if (!model || typeof model === 'string') continue;
-        // the clone keeps the original's half turn; the group around it takes the villager's place and heading
-        const inner = SkeletonUtils.clone(model.scene);
-        const obj = new THREE.Group();
-        obj.add(inner);
-        obj.updateMatrixWorld(true);
-        const bones = {};
-        for (const [b, name] of Object.entries(model.names)) { const n = inner.getObjectByName(name); if (n) bones[b] = { node: n }; }
-        const humanoid = new VRMHumanoid(bones, { autoUpdateHumanBones: true });
-        inner.add(humanoid.normalizedHumanBonesRoot);
-        l = { obj, humanoid, height: model.height, phase: (id % 97) * 0.37 };
-        this.live.set(id, l);
-        this.scene.add(obj);
-      }
-      const block = people.get(id);
-      if (block) block.visible = false;
-      const k = (p.child ? 0.68 : 1) * 0.95 * this.scale / l.height;
-      l.obj.scale.setScalar(k);
-      l.obj.position.set(p.x, p.y, p.z);
-      l.obj.rotation.set(0, p.heading, p.sleeping ? Math.PI / 2 : 0, 'YXZ');
-      pose(l.humanoid, p, time + l.phase);
-      l.humanoid.update();
+      const mat = this.models.get(bi) && typeof this.models.get(bi) !== 'string' ? this.impostor(bi) : null;
+      if (!mat) { if (block) block.visible = true; continue; }
+      let sp = this.sprites.get(p.id);
+      if (!sp) { sp = new THREE.Sprite(mat); sp.center.set(0.5, 0); this.sprites.set(p.id, sp); this.scene.add(sp); }
+      if (sp.material !== mat) sp.material = mat;
+      sp.scale.set(h * 0.52, h * 1.04, 1);
+      sp.position.set(p.x, p.y, p.z);
+      sp.visible = !p.sleeping;
+      seenSprite.add(p.id);
+      if (block) block.visible = !!p.sleeping;
     }
+    for (const [id, sp] of this.sprites) if (!seenSprite.has(id)) { this.scene.remove(sp); this.sprites.delete(id); const b = people.get(id); if (b && !this.live.has(id)) b.visible = true; }
   }
 
   clear(people) {
     for (const [id, l] of this.live) { this.scene.remove(l.obj); const m = people.get(id); if (m) m.visible = true; }
     this.live.clear();
+    for (const [id, sp] of this.sprites || []) { this.scene.remove(sp); const m = people.get(id); if (m) m.visible = true; }
+    this.sprites?.clear();
   }
 }
 
