@@ -28,7 +28,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+      - name: Core commit
+        id: key
+        run: echo "core=$(git -C core rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        shell: bash
+      # the module only changes with the core, the bridge or the build: a page-only change reuses it
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: out/MoonPixelWeb.wasm
+          key: wasm-${{ env.SWIFT_VERSION }}-${{ steps.key.outputs.core }}-${{ hashFiles('bridge/**', 'tools/patch-core.sh', '.github/workflows/web.yml') }}
       - name: WebAssembly SDK
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           apt-get update -qq && apt-get install -y -qq curl binaryen >/dev/null
           v=$SWIFT_VERSION
@@ -37,8 +48,10 @@ jobs:
           swift sdk install /tmp/wasm-sdk.tar.gz
           swift sdk list
       - name: Patch the core for WASI
+        if: steps.cache.outputs.cache-hit != 'true'
         run: sh tools/patch-core.sh
       - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
         working-directory: bridge
         run: |
           sdk=$(swift sdk list | grep -E '_wasm$' | head -1)
@@ -50,6 +63,7 @@ jobs:
           mkdir -p ../out && cp "$out" ../out/MoonPixelWeb.raw.wasm
         shell: bash
       - name: Shrink
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           wasm-opt --version
           if wasm-opt -Os -g --strip-dwarf --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
@@ -67,6 +81,7 @@ jobs:
         with:
           name: wasm-build-log
           path: bridge/build.log
+          if-no-files-found: ignore
 
   check:
     needs: wasm
