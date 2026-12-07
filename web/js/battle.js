@@ -3,7 +3,9 @@
 // fighters (instanced, a handful of draw calls for hundreds of soldiers), shows the score and the verdict
 // against history, and lists the wars going on.
 
-let api, THREE, scene;
+import * as THREE from './vendor/three.module.min.js';
+
+let api, scene;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const RCOL = ['#5ab0ff', '#b06cff', '#ffb02e', '#ff4a5e', '#ffe9a8'];
@@ -18,7 +20,7 @@ let tab = 'famous', scale = 1;
 const custom = [{ generals: [], infantry: 30, archers: 10, cavalry: 8 }, { generals: [], infantry: 30, archers: 10, cavalry: 8 }];
 
 export function initBattle(opts) {
-  api = opts; THREE = opts.THREE; scene = opts.scene;
+  api = opts; scene = opts.scene;
   document.getElementById('dock')?.insertAdjacentHTML('beforeend', '<button id="dock-battle"><span>⚔️</span>名战</button>');
   document.body.insertAdjacentHTML('beforeend', `
   <div class="bhud glass" id="bhud" hidden>

@@ -158,6 +158,7 @@ console.log(`memory: ${(mem.buffer.byteLength / 1048576).toFixed(0)} MB`);
   st = JSON.parse(str(X.mp_battle_state(w)));
   console.log(`battle: ${st?.t?.toFixed(0)} s in ${(performance.now() - t).toFixed(0)} ms; winner ${st?.winner}; fallen ${st?.fallen}; log ${JSON.stringify(st?.log)}`);
   check(st && st.over, 'the battle ends');
+  check(st && st.fallen[0] + st.fallen[1] > 20, 'and is fought (people fell)');
   const wars = JSON.parse(str(X.mp_wars(w)));
   check(wars.results.length === 1, 'and is in the record');
   const cu = cs(JSON.stringify([{ generals: ['napoleon'], infantry: 20, archers: 6, cavalry: 6 }, { generals: ['hanxin', 'nope'], infantry: 20, archers: 6, cavalry: 6 }]));
