@@ -89,6 +89,17 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
     await page.click('#sheet-close').catch(() => {});
     await page.waitForTimeout(500);
   }
+  // a famous battle, on the phone: the panel, the field, the end
+  if (name === 'phone') {
+    await page.click('#dock-battle').catch((e) => logs.push('[battle] ' + e.message));
+    await page.waitForTimeout(2000);
+    await page.screenshot({ path: `${out}/${name}-b-1-panel.png`, timeout: 120000 });
+    await page.click('[data-start="chibi"]').catch((e) => logs.push('[chibi] ' + e.message));
+    await page.waitForTimeout(6000);
+    await page.screenshot({ path: `${out}/${name}-b-2-field.png`, timeout: 120000 });
+    await page.waitForTimeout(20000);
+    await page.screenshot({ path: `${out}/${name}-b-3-later.png`, timeout: 120000 });
+  }
   const perf = await page.evaluate(() => window.__moonpixelPerf);
   report.push({ name, readyS, error: err ?? null, perf, logs: logs.slice(0, 40) });
   if (err) failed = true;

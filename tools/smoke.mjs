@@ -140,6 +140,33 @@ console.log(`memory: ${(mem.buffer.byteLength / 1048576).toFixed(0)} MB`);
   check(X.mp_world_population(w2) > 0, 'and it runs on');
   X.mp_world_destroy(w2);
 }
+// a famous battle: fought to the end, with a verdict against history
+{
+  const cs = (txt) => { const b = Buffer.from(txt + '\0'); const p = X.mp_alloc(b.length); new Uint8Array(mem.buffer, p, b.length).set(b); return p; };
+  const list = JSON.parse(str(X.mp_battles()));
+  check(list.length >= 15, `${list.length} famous battles`);
+  const k = cs('gaixia');
+  const px = new DataView(mem.buffer).getFloat32(0, true);
+  const t = performance.now();
+  check(X.mp_battle_start(w, k, 0, 0, 1) === 1, 'Gaixia begins');
+  let st = JSON.parse(str(X.mp_battle_state(w)));
+  const out = X.mp_alloc(2048 * 32);
+  const n = X.mp_battle_fighters(w, out, 2048);
+  check(n > 100, `${n} fighters on the field`);
+  let ticks = 0;
+  while (st && !st.over && ticks < 4000) { X.mp_world_tick(w, 0.1); ticks++; if (ticks % 100 === 0) st = JSON.parse(str(X.mp_battle_state(w))); }
+  st = JSON.parse(str(X.mp_battle_state(w)));
+  console.log(`battle: ${st?.t?.toFixed(0)} s in ${(performance.now() - t).toFixed(0)} ms; winner ${st?.winner}; fallen ${st?.fallen}; log ${JSON.stringify(st?.log)}`);
+  check(st && st.over, 'the battle ends');
+  const wars = JSON.parse(str(X.mp_wars(w)));
+  check(wars.results.length === 1, 'and is in the record');
+  const cu = cs(JSON.stringify([{ generals: ['napoleon'], infantry: 20, archers: 6, cavalry: 6 }, { generals: ['hanxin', 'nope'], infantry: 20, archers: 6, cavalry: 6 }]));
+  check(X.mp_battle_custom(w, cu, 10, 10) === 1, 'a free battle begins');
+  for (let i = 0; i < 50; i++) X.mp_world_tick(w, 0.1);
+  X.mp_battle_stop(w);
+  check(str(X.mp_battle_state(w)) === 'null', 'and can be stopped');
+  void px;
+}
 X.mp_world_destroy(w);
 if (failed) process.exit(1);
 console.log('smoke ok');

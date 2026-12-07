@@ -181,6 +181,26 @@ function gacha(m) {
     gachaTransfer.push(d.pixels.buffer);
     return d;
   }
+  if (m.op === 'battles') return parse(X.mp_battles());
+  if (m.op === 'battleStart') { const k = cstr(m.key); const ok = X.mp_battle_start(world, k, m.x ?? focus.x, m.z ?? focus.z, m.scale || 1); X.mp_dealloc(k); return !!ok; }
+  if (m.op === 'battleCustom') { const k = cstr(JSON.stringify(m.sides)); const ok = X.mp_battle_custom(world, k, m.x ?? focus.x, m.z ?? focus.z); X.mp_dealloc(k); return !!ok; }
+  if (m.op === 'battleStop') { X.mp_battle_stop(world); return true; }
+  if (m.op === 'battleState') return parse(X.mp_battle_state(world));
+  if (m.op === 'fighters') {
+    const cap = 2048, p = X.mp_alloc(cap * 32);
+    const n = X.mp_battle_fighters(world, p, cap);
+    const raw = new Float32Array(mem.buffer, p, n * 8).slice();
+    X.mp_dealloc(p);
+    // nine floats each: the eight from the core, then the ground's height under the fighter
+    const f = new Float32Array(n * 9);
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 8; k++) f[i * 9 + k] = raw[i * 8 + k];
+      f[i * 9 + 8] = X.mp_ground_y(world, raw[i * 8], raw[i * 8 + 1]);
+    }
+    gachaTransfer.push(f.buffer);
+    return { n, f };
+  }
+  if (m.op === 'wars') return parse(X.mp_wars(world));
   if (m.op === 'save') {
     const lp = X.mp_alloc(4);
     const p = X.mp_save(world, lp);

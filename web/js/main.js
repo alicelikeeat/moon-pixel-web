@@ -3,6 +3,7 @@ import * as THREE from './vendor/three.module.min.js';
 import { initGacha, openGacha } from './gacha.js';
 import { Crowd } from './vrm.js';
 import { initPanels, openCity } from './panels.js';
+import { initBattle, battleFrame, battleFocus } from './battle.js';
 import { readSave, writeSave, saveInfo, clearSave } from './saves.js';
 
 const params = new URLSearchParams(location.search);
@@ -440,6 +441,9 @@ worker.onmessage = (e) => {
       flyTo: (at) => { follow = null; cam.x = at.x; cam.z = at.z; cam.dist = 9; },
     }).then(() => { $('summon').disabled = false; });
     initPanels({ request, flyTo: (at) => { follow = null; cam.x = at.x; cam.z = at.z; if (cam.dist > 60) cam.dist = 40; }, focus: () => ({ x: cam.x, z: cam.z }) });
+    initBattle({ request, THREE, scene, caption, focus: () => ({ x: cam.x, z: cam.z }),
+      // watch a place: the camera goes there and, with the director on, stays with the fighting
+      watch: (at, dist = 30) => { follow = null; dirHandsOff = 0; dirTarget = null; cam.x = at.x; cam.z = at.z; cam.dist = dist; cam.pitch = 0.8; } });
   } else if (m.t === 'frame') {
     lastFrame = m;
     if (!cam.placed && m.people.length) {     // start where most villagers are together
@@ -582,7 +586,7 @@ function placeLabels() {
 // New entries of the chronicle (wars, cities founded and taken, legends arriving, crowned, summoned) are
 // filmed one after another with a caption; between them the camera visits legends and towns. Touching the
 // controls hands the camera back for half a minute.
-const STORY = new Set(['war', 'truce', 'peace', 'captured', 'capture', 'founded', 'revived', 'unified', 'split', 'annex', 'monument',
+const STORY = new Set(['famous_battle', 'famous_battle_end', 'war', 'truce', 'peace', 'captured', 'capture', 'founded', 'revived', 'unified', 'split', 'annex', 'monument',
   'legend_arrives', 'legend_realm', 'legend_crowned', 'nation_summons', 'legend_recruits', 'extinct', 'ally_aid', 'pact', 'capital_moved']);
 let dirAt = 0, dirShotUntil = 0, dirLastT = -1, dirQueue = [], dirHandsOff = 0, dirTarget = null, dirOrbit = 0;
 function setDirector(on) {
@@ -605,7 +609,14 @@ async function directorTick(now, dt) {
     if (list.length) dirLastT = Math.max(dirLastT, list[0].t);
     if (dirQueue.length > 6) dirQueue = dirQueue.slice(-6);
   }
-  if (now > dirShotUntil) {
+  // a famous battle being fought: the camera stays on it, circling slowly
+  const bf = battleFocus();
+  if (bf) {
+    follow = null;
+    dirTarget = bf; dirOrbit = 0.1;
+    if (cam.dist > 50 || cam.dist < 18) cam.dist = 34;
+    dirShotUntil = now + 4000;
+  } else if (now > dirShotUntil) {
     const e = dirQueue.shift();
     if (e) {
       follow = null;
@@ -729,6 +740,7 @@ function frame(now) {
     if (now - focusSent > 150) { worker.postMessage({ t: 'focus', x: cam.x, z: cam.z, half: (VIEW + 0.5) * 32 }); focusSent = now; }
   }
   if (ready && cam.placed) { updateProps(now); updateStatus(now); applySky(now, dt); placeLabels(); directorTick(now, dt); }
+  if (ready && cam.placed) { try { battleFrame(now, dt, camera); } catch (e) { if (!window.__battleError) { window.__battleError = e; console.error('battle:', e); } } }
   // the level of the villager being followed, over their head
   const lv = $('lvl');
   const fp = follow !== null && lastFrame && lastFrame.people.find((q) => q.id === follow);
