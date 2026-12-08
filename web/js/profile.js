@@ -110,7 +110,7 @@ function radar(stats, locked) {
       <text class="rv ${gr >= 2 ? 'hi' : ''}" y="12" style="${gr >= 0 ? `fill:${COLORS[gr]}` : ''}">${locked ? '?' : stats[i]}</text>
       ${!locked && gr >= 1 ? `<g transform="translate(${String(stats[i]).length * 5 + 6},6)"><rect x="0" y="-1" width="${RANK_TAG[gr].length * 6.4 + 6}" height="11" rx="2" fill="${COLORS[gr]}"/><text class="rt" x="3" y="8">${RANK_TAG[gr]}</text></g>` : ''}</g>`;
   }).join('');
-  return `<svg class="pradar" viewBox="-10 0 240 205">
+  return `<svg class="pradar" viewBox="-12 -18 244 240">
     ${[1, 0.75, 0.5, 0.25].map((k) => `<polygon points="${ring(k)}" class="rg"/>`).join('')}
     ${STATS.map((_, i) => `<line x1="${cx}" y1="${cy}" x2="${pt(i, 1)[0]}" y2="${pt(i, 1)[1]}" class="rg"/>`).join('')}
     ${locked ? '' : `<polygon points="${shape.map((p) => p.join(',')).join(' ')}" class="rs"/>
