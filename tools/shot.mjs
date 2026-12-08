@@ -78,6 +78,16 @@ for (const [name, viewport, query] of [['desktop', { width: 1280, height: 800 },
     await page.click('[data-tab="album"]').catch(() => {});
     await page.waitForTimeout(2500);
     await page.screenshot({ path: `${out}/${name}-9-album.png`, timeout: 120000 });
+    // a profile card: an owned legend if there is one, else the rarest
+    await page.click('.galbum-item:not(.locked)').catch(() => page.click('.galbum-item').catch(() => {}));
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: `${out}/${name}-9b-profile.png`, timeout: 120000 });
+    await page.click('#p-more').catch(() => {});
+    await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `${out}/${name}-9c-profile-more.png`, timeout: 120000 });
+    await page.click('#p-back').catch(() => {});
+    await page.waitForTimeout(500);
   }
   // the panels (the summon panel closed first)
   await page.click('#gclose').catch(() => {});

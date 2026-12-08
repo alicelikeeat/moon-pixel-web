@@ -2,6 +2,7 @@
 // itself, staged the way popular card games do it: a falling star whose colour tells the best card coming,
 // a flash, then the cards turning over one by one, the rarest with light, shaking and a stamp.
 // The game side (who comes, crystals, guarantees) is the core's (Gacha.swift); this only shows it.
+import { showProfile, isFavourite } from './profile.js';
 import * as THREE from './vendor/three.module.min.js';
 
 const RANKS = ['SP', 'LR', 'UR', 'God', 'PrimeGod'];
@@ -207,6 +208,7 @@ async function album() {
       <span class="ai-rank">${RANK_ZH[l.rarity]}</span>
       <span class="ai-name">${owned[l.key] ? l.zh : '？？？'}</span>
       ${owned[l.key] && owned[l.key].copies > 1 ? `<span class="ai-copies">×${owned[l.key].copies}</span>` : ''}
+      ${isFavourite(l.key) ? '<span class="ai-fav">♥</span>' : ''}
     </button>`).join('');
   for (const b of el.querySelectorAll('.galbum-item')) b.onclick = () => detail(b.dataset.key, owned[b.dataset.key]);
   // pictures are made only for the items scrolled into view, one at a time (there are hundreds); locked
@@ -233,21 +235,16 @@ async function album() {
 
 async function detail(key, card) {
   const l = byKey[key], d = document.getElementById('gdetail');
-  const url = card ? await figure(key) : await figure(key, true);
+  const url = await figure(key);
   const copies = card ? card.copies : 0;
   const boost = BOOST[l.rank] * (1 + 0.25 * Math.min(6, Math.max(0, copies - 1)));
-  d.innerHTML = `<div class="gdetail-card">${cardHTML(l, url)}
-    <div class="gdetail-text glass">
-      <div class="gd-title">${card ? l.zh : '尚未召唤'} <span>${l.titleZh}</span></div>
-      <div class="gd-line">${l.regionZh} · ${l.years}</div>
-      <div class="gd-blurb">${card ? l.blurbZh : '召唤后解锁生平。'}</div>
-      <div class="gd-line">${ROLE_ICON[l.role]} 所在国家${ROLE[l.role]} +${boost.toFixed(1).replace(/\.0$/, '')}%${copies > 1 ? `（${copies} 张，含重复加成）` : ''}</div>
-      ${card ? `<div class="gd-line">${card.alive ? '正在世界中生活' : '已离世（再次召唤会回来）'}</div>` : ''}
-      ${card && card.alive ? `<button class="gbtn small" id="gd-visit">去看看</button>` : ''}
-    </div></div>`;
+  await showProfile(d, l, card, url, {
+    boost,
+    onBack: () => { d.hidden = true; if (!document.getElementById('gtab-album').hidden) album(); },
+    onVisit: async () => { const at = await api.request('where', { agent: card.agent }); if (at) { d.hidden = true; close(); api.flyTo(at); } },
+  });
   d.hidden = false;
-  const v = document.getElementById('gd-visit');
-  if (v) v.onclick = async (e) => { e.stopPropagation(); const at = await api.request('where', { agent: card.agent }); if (at) { close(); api.flyTo(at); } };
+  d.scrollTop = 0;
 }
 
 function rules() {
